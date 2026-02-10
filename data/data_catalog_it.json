@@ -1,0 +1,1370 @@
+{
+  "version": "1.2",
+  "last_updated": "2025-10-21",
+  "datasets": {
+    "accounts_to_be_deleted": {
+      "source_type": "file",
+      "filename": "accounts_to_be_deleted.csv",
+      "category": "IT_Operations",
+      "description": "Active Directory accounts eligible for deletion. Contains employees terminated more than 90 days ago.",
+      "source_system": "ADDS/HR",
+      "delimiter": ",",
+      "columns": {
+        "_note": "File has 3 columns. All are important for deletion decisions.",
+        "hr_TerminationDate": {
+          "description": "Date employee was marked as terminated in HR system. Accounts in this file are 90+ days past this date.",
+          "data_type": "date",
+          "format": "YYYY-MM-DD",
+          "importance": "CRITICAL - Used to determine deletion eligibility"
+        },
+        "adds_employeeType": {
+          "description": "Employee classification (Hourly, Salaried). May be blank for consultants.",
+          "possible_values": [
+            "Hourly",
+            "Salaried",
+            ""
+          ]
+        }
+      },
+      "business_rules": [
+        "Only includes accounts where termination date is more than 90 days ago",
+        "Consultants may have blank employeeType field"
+      ],
+      "common_queries": [
+        "How many accounts are pending deletion?",
+        "Accounts terminated in a specific date range"
+      ],
+      "related_datasets": [
+        "identity_master"
+      ],
+      "usage_tip": "Use get_schema() to see all columns."
+    },
+    "combined_asset_inventory": {
+      "source_type": "file",
+      "filename": "combined_asset_inventory.csv",
+      "category": "IT_Operations",
+      "description": "Comprehensive hardware and software inventory from CIO perspective. Includes all organizational devices: UKG Clocks, Meraki SD-WAN devices, printers, iPhones, iPads, Linux servers, NAS appliances, SQL servers, ESXi hosts, Windows 11 workstations, and Windows servers.",
+      "source_system": "Multiple (Nagios XI, Meraki Dashboard, ADDS, Azure)",
+      "delimiter": ",",
+      "columns": {
+        "_note": "Most column names are self-descriptive. Key filtering columns documented below.",
+        "Data Source": {
+          "description": "Origin system for this inventory record",
+          "possible_values": [
+            "Nagios XI",
+            "Meraki Dashboard",
+            "ADDS",
+            "Azure"
+          ],
+          "importance": "CRITICAL - Use this to filter by data source"
+        },
+        "Object Type": {
+          "description": "Type/category of device (e.g., UKG Clock, Meraki Router, Printer, iPhone, SQL Server, ESXi Host, Windows Server, etc.)",
+          "importance": "CRITICAL - Use this to filter by device type"
+        },
+        "OEM Support": {
+          "description": "Indicates if device is currently under vendor support/warranty",
+          "possible_values": [
+            "Yes",
+            "No",
+            "Unknown",
+            ""
+          ],
+          "importance": "Use to identify devices needing support renewal"
+        }
+      },
+      "business_rules": [
+        "Combines data from multiple source systems into single inventory view",
+        "SQL Server software inventory included (SQL versions running on servers)",
+        "Covers both on-premise and cloud (Azure) assets",
+        "Description column is concatenated/computed - use other columns for querying"
+      ],
+      "common_queries": [
+        "Total device count by type",
+        "Assets by data source",
+        "Devices out of support (OEM Support = No)",
+        "SQL Server inventory",
+        "Meraki SD-WAN device count",
+        "Mobile device inventory (iPhones, iPads)",
+        "Assets by location",
+        "Windows Server vs Windows 11 counts"
+      ],
+      "device_types_included": [
+        "UKG Time Clocks",
+        "Meraki SD-WAN Devices",
+        "Printers",
+        "iPhones",
+        "iPads",
+        "Linux Servers",
+        "NAS Appliances",
+        "SQL Servers",
+        "ESXi Hosts",
+        "Windows 11 Workstations",
+        "Windows Servers"
+      ],
+      "related_datasets": [
+        "internal_computers_inventory",
+        "internal_servers_inventory",
+        "nagios_hosts_configs",
+        "nagios_hosts_inventory",
+        "missing_server_in_nagios"
+      ],
+      "usage_tip": "Always filter by 'Data Source' and 'Object Type' for meaningful analysis. Use get_schema() to see all available columns."
+    },
+    "meraki_firmware_info": {
+      "source_type": "file",
+      "filename": "meraki_firmware_info.csv",
+      "category": "IT_Operations",
+      "description": "Active running operational Meraki devices with firmware version details. Main purpose is to identify devices requiring firmware updates.",
+      "source_system": "Meraki Dashboard (via API)",
+      "delimiter": ",",
+      "columns": {
+        "_note": "Most column names are self-descriptive. Critical firmware update columns documented below.",
+        "could_be_on_firmware": {
+          "description": "Indicates if a firmware update is available. If value is anything other than 'None Available', an update should be applied.",
+          "importance": "CRITICAL - Use this to identify devices needing firmware updates",
+          "usage_note": "Any value != 'None Available' means update is available and should be applied"
+        },
+        "device_firmware": {
+          "description": "Current firmware version running on the device. Format includes device type prefix (e.g., 'MX 18.107.2')",
+          "usage_note": "May require regex to extract version number as it's prefixed with device type name"
+        },
+        "action_required": {
+          "description": "IGNORE THIS COLUMN - data may not be accurate",
+          "usage_note": "Do not use this column for decision-making. Use could_be_on_firmware instead."
+        }
+      },
+      "business_rules": [
+        "Only includes active, operational devices currently running on the network",
+        "Firmware version in device_firmware includes device type prefix",
+        "Do not rely on action_required column - use could_be_on_firmware instead",
+        "If could_be_on_firmware != 'None Available', device needs update"
+      ],
+      "common_queries": [
+        "How many devices need firmware updates?",
+        "List devices with available firmware updates",
+        "Current firmware versions across device types",
+        "Devices by firmware version",
+        "Count of update-ready devices by device type"
+      ],
+      "related_datasets": [
+        "meraki_inventory",
+        "combined_asset_inventory"
+      ],
+      "usage_tip": "Use get_schema() to see all columns. Filter on could_be_on_firmware != 'None Available' to find devices needing updates. Ignore action_required column."
+    },
+    "meraki_inventory": {
+      "source_type": "file",
+      "filename": "meraki_inventory.csv",
+      "category": "IT_Operations",
+      "description": "Complete Meraki device inventory including both active networked devices and spare/unconnected devices.",
+      "source_system": "Meraki Dashboard (via API)",
+      "delimiter": ",",
+      "columns": {
+        "_note": "Most column names are self-descriptive. Key status indicator documented below.",
+        "name": {
+          "description": "Network name the device is currently joined to. Blank if device is spare/not connected to any network.",
+          "importance": "CRITICAL - Use to identify spare vs active devices",
+          "usage_note": "Blank = spare device not on network, Not blank = active device joined to named network"
+        }
+      },
+      "business_rules": [
+        "Includes ALL Meraki devices (active and spare)",
+        "Blank 'name' field indicates spare/unused device not connected to network",
+        "Non-blank 'name' field shows which network the device is joined to",
+        "This is the complete inventory - meraki_firmware_info only shows active devices"
+      ],
+      "common_queries": [
+        "Total Meraki device inventory",
+        "Count of spare devices (name is blank)",
+        "Count of active networked devices (name is not blank)",
+        "Devices by network",
+        "Spare device inventory by model/type",
+        "Active vs spare device ratio"
+      ],
+      "related_datasets": [
+        "meraki_firmware_info",
+        "combined_asset_inventory"
+      ],
+      "usage_tip": "Use get_schema() to see all columns. Filter WHERE name IS NULL or name = '' to find spare devices. Filter WHERE name IS NOT NULL to find active devices."
+    },
+    "missing_server_in_nagios": {
+      "source_type": "file",
+      "filename": "missing_server_in_nagios.csv",
+      "category": "IT_Operations",
+      "description": "Servers that exist but are not currently being monitored in Nagios XI. Represents monitoring gaps that should be addressed.",
+      "source_system": "Derived/Analysis",
+      "delimiter": ",",
+      "columns": {
+        "_note": "Column names are self-descriptive. Identifies servers that need to be added to Nagios monitoring."
+      },
+      "business_rules": [
+        "Lists servers that should be monitored but aren't configured in Nagios",
+        "Represents monitoring coverage gaps",
+        "Action needed: Add these servers to Nagios XI monitoring"
+      ],
+      "common_queries": [
+        "How many servers are not being monitored?",
+        "List all unmonitored servers",
+        "Unmonitored servers by type/location",
+        "Monitoring coverage gap analysis"
+      ],
+      "related_datasets": [
+        "nagios_hosts_configs",
+        "nagios_hosts_inventory",
+        "internal_servers_inventory",
+        "combined_asset_inventory"
+      ],
+      "usage_tip": "Use get_schema() to see all columns. These servers should be evaluated for addition to Nagios monitoring."
+    },
+    "nagios_hosts_configs": {
+      "source_type": "file",
+      "filename": "nagios_hosts_configs.csv",
+      "category": "IT_Operations",
+      "description": "Host configuration details for each monitored host as defined in Nagios XI monitoring system. Contains basic host configuration extracted from Nagios XI.",
+      "source_system": "Nagios XI",
+      "delimiter": ",",
+      "columns": {
+        "_note": "Most column names are self-descriptive. Key identifier and address columns documented below.",
+        "object_id": {
+          "description": "Unique host identifier in Nagios XI. JOIN KEY to nagios_hosts_inventory.csv (host_object_id column).",
+          "data_type": "string",
+          "importance": "CRITICAL - Primary key for joins to inventory data"
+        },
+        "address": {
+          "description": "IP address of the monitored host",
+          "data_type": "string"
+        }
+      },
+      "business_rules": [
+        "Contains configuration data for hosts defined in Nagios XI",
+        "One row per configured host",
+        "object_id is the unique identifier used for joins"
+      ],
+      "common_queries": [
+        "Total configured hosts in Nagios",
+        "Hosts by IP address pattern",
+        "Host configuration details",
+        "Find host by object_id"
+      ],
+      "joins": {
+        "to_host_inventory": {
+          "target_dataset": "nagios_hosts_inventory",
+          "join_condition": "object_id = host_object_id",
+          "description": "Join to nagios_hosts_inventory.csv to get active status and additional inventory details"
+        }
+      },
+      "related_datasets": [
+        "nagios_hosts_inventory",
+        "combined_asset_inventory",
+        "missing_server_in_nagios"
+      ],
+      "usage_tip": "Use get_schema() to see all columns. Join with nagios_hosts_inventory.csv on object_id to get status information."
+    },
+    "nagios_hosts_inventory": {
+      "source_type": "file",
+      "filename": "nagios_hosts_inventory.csv",
+      "category": "IT_Operations",
+      "description": "Host inventory from Nagios XI with active status information. Similar to nagios_hosts_configs but includes operational status.",
+      "source_system": "Nagios XI",
+      "delimiter": ",",
+      "columns": {
+        "_note": "Most column names are self-descriptive. Key join and status columns documented below.",
+        "host_object_id": {
+          "description": "Unique host identifier. JOIN KEY to nagios_hosts_configs.csv (object_id column).",
+          "data_type": "string",
+          "importance": "CRITICAL - Use for joins to configuration data"
+        },
+        "Active": {
+          "description": "Operational status indicator for the host",
+          "importance": "Use to filter active vs inactive hosts"
+        }
+      },
+      "business_rules": [
+        "Contains inventory and status data for Nagios monitored hosts",
+        "Includes Active status column not present in configs file",
+        "One row per host"
+      ],
+      "common_queries": [
+        "Count of active hosts",
+        "Active vs inactive host distribution",
+        "Host inventory with status",
+        "Inactive hosts that may need attention"
+      ],
+      "joins": {
+        "to_host_configs": {
+          "target_dataset": "nagios_hosts_configs",
+          "join_condition": "host_object_id = object_id",
+          "description": "Join to nagios_hosts_configs.csv to get configuration details like IP address"
+        }
+      },
+      "related_datasets": [
+        "nagios_hosts_configs",
+        "combined_asset_inventory",
+        "missing_server_in_nagios"
+      ],
+      "usage_tip": "Use get_schema() to see all columns. Join with nagios_hosts_configs.csv on host_object_id to combine status with configuration data."
+    },
+    "orphan_avd_profiles": {
+      "source_type": "file",
+      "filename": "orphan_avd_profiles.csv",
+      "category": "IT_Operations",
+      "description": "Azure Virtual Desktop (AVD) user profiles that can be safely deleted from storage account. Represents profiles of users who have left the company.",
+      "source_system": "Azure Storage/AVD",
+      "delimiter": ",",
+      "columns": {
+        "_note": "Column names are self-descriptive. Lists AVD profiles belonging to terminated users that can be deleted to reclaim storage."
+      },
+      "business_rules": [
+        "Contains AVD profiles for users who have left the company",
+        "These profiles are safe to delete",
+        "Deleting orphan profiles reclaims storage space"
+      ],
+      "common_queries": [
+        "How many orphan AVD profiles exist?",
+        "Total storage consumed by orphan profiles",
+        "List of profiles ready for deletion",
+        "Orphan profiles by user/date"
+      ],
+      "related_datasets": [
+        "identity_master",
+        "accounts_to_be_deleted"
+      ],
+      "usage_tip": "Use get_schema() to see all columns. These profiles belong to terminated users and can be safely deleted to free up storage."
+    },
+    "service_desk_incidents": {
+      "filename": "service_desk_incidents.csv",
+      "category": "IT_Operations",
+      "description": "All open Service Desk incidents. Contains ticket information including requester, assigned technician, and incident details.",
+      "source_system": "Service Desk/Ticketing System",
+      "delimiter": ",",
+      "columns": {
+        "_note": "Most column names are self-descriptive. Key join column documented below.",
+        "requester": {
+          "description": "User who created the incident. Format is 'FirstName LastName'. JOIN KEY to identity_master (ADDS_CommonName column).",
+          "data_type": "string",
+          "format": "FirstName LastName",
+          "importance": "CRITICAL - Use for joins to user data to get organizational info"
+        },
+        "technician": {
+          "description": "Technician assigned to work the ticket",
+          "data_type": "string"
+        }
+      },
+      "business_rules": [
+        "Contains only open incidents (not closed/resolved)",
+        "Requester format matches ADDS_CommonName in identity_master",
+        "Can join to identity_master to get user's manager (entra_manager) for org-level reporting"
+      ],
+      "common_queries": [
+        "Total open incidents",
+        "Incidents by requester",
+        "Incidents by assigned technician",
+        "Incidents by priority/status",
+        "Open incidents for users in a specific organization (using entra_manager from idp_hr)",
+        "Ticket aging analysis"
+      ],
+      "joins": {
+        "to_user_details": {
+          "target_dataset": "identity_master",
+          "join_condition": "requester = ADDS_CommonName",
+          "description": "Join to identity_master to get user details including manager (entra_manager) for organizational analysis"
+        },
+        "organizational_analysis": {
+          "description": "To find all tickets for users under a specific manager: Join incidents.requester to identity_master.adds_cn, then filter on identity_master.entra_manager. Note: entra_manager is in email format (firstname.lastname@domain.com) so regex may be needed to extract name for matching."
+        }
+      },
+      "related_datasets": [
+        "identity_master"
+      ],
+      "usage_tip": "Use get_schema() to see all columns. Join with identity_master on requester=ADDS_CommonName to get user organizational info. For org-level reporting, use entra_manager from identity_master (requires regex to parse email format firstname.lastname@domain.com)."
+    },
+    "teams_phone_assignments": {
+      "source_type": "file",
+      "filename": "teams_phone_assignments.csv",
+      "category": "IT_Operations",
+      "description": "Microsoft Teams phone number assignments showing which phone lines are assigned to users and which are available. Includes both individual user assignments and generic department/company lines.",
+      "source_system": "Microsoft Teams/Entra ID",
+      "delimiter": ",",
+      "columns": {
+        "_note": "Most column names are self-descriptive. Key status and phone number columns documented below.",
+        "assigned_to_entra_account": {
+          "description": "Indicates if the Teams phone is currently in use or free",
+          "data_type": "boolean",
+          "usage_note": "True = phone is assigned/in use, False = phone is free/available"
+        },
+        "teams_telephoneNumber": {
+          "description": "The actual Teams phone number",
+          "data_type": "string",
+          "importance": "Phone number identifier"
+        },
+        "entra_user": {
+          "description": "User name or generic department name. Can be individual user or generic line (e.g., 'Service Department', 'Main Line', 'Reception')",
+          "usage_note": "Generic names indicate department/company lines rather than individual user assignments"
+        }
+      },
+      "business_rules": [
+        "Includes both user-assigned and generic/department phone lines",
+        "Generic lines are for departments, main company line, etc.",
+        "Boolean assigned_to_entra_account shows availability status"
+      ],
+      "common_queries": [
+        "Total Teams phone inventory",
+        "Available (free) phone numbers",
+        "Assigned phone numbers",
+        "Phone assignments by user",
+        "Generic/department phone lines",
+        "Phone number utilization rate"
+      ],
+      "related_datasets": [
+        "identity_master",
+        "user_license_assignments"
+      ],
+      "usage_tip": "Use get_schema() to see all columns. Filter on assigned_to_entra_account to find available phones. Check entra_user for generic names to identify department lines."
+    },
+    "virtual_machines_backup": {
+      "source_type": "file",
+      "filename": "virtual_machines_backup.csv",
+      "category": "IT_Operations",
+      "description": "Backup information for Azure virtual machines. Contains backup status, policy, and configuration details for VMs.",
+      "source_system": "Azure Backup",
+      "delimiter": ",",
+      "columns": {
+        "_note": "All column names are self-descriptive."
+      },
+      "business_rules": [
+        "Contains backup configuration and status for Azure VMs",
+        "Use to verify backup coverage and identify VMs without backups"
+      ],
+      "common_queries": [
+        "VMs with backup configured",
+        "VMs without backup protection",
+        "Backup status by VM",
+        "Backup policies in use",
+        "Last backup timestamp analysis",
+        "Backup compliance reporting"
+      ],
+      "related_datasets": [
+        "virtual_machines_inventory",
+        "combined_asset_inventory"
+      ],
+      "usage_tip": "Use get_schema() to see all columns. Compare with virtual_machines_inventory to identify VMs missing backup configuration."
+    },
+    "mcp_it_azure_virtual_machines": {
+      "source_type": "database",
+      "database_schema": "mcp",
+      "database_table": "it_azure_virtual_machines",
+      "category": "IT_Operations",
+      "description": "Complete inventory of all Azure virtual machines.",
+      "source_system": "Azure (US East region)",
+      "delimiter": ",",
+      "columns": {
+        "_note": "All column names are self-descriptive."
+      },
+      "business_rules": [
+        "Complete inventory of all VMs in scope"
+      ],
+      "common_queries": [
+        "Total VM count",
+        "VMs by resource group"
+      ],
+      "related_datasets": [
+        "virtual_machines_backup",
+        "combined_asset_inventory",
+        "mcp_it_azure_subscription_bill"
+      ],
+      "usage_tip": "Use get_schema() to see all columns. Remember this is US East region only. Join with virtual_machines_backup to verify backup coverage."
+    },
+    "mcp_it_onprem_and_azure_groups": {
+      "source_type": "database",
+      "database_schema": "mcp",
+      "database_table": "it_onprem_and_azure_groups",
+      "category": "Identity_Management",
+      "description": "Complete unified inventory of ALL groups from both on-premise Active Directory (ADDS) and Microsoft Entra ID (Azure AD). Includes ADDS groups that replicate to Entra and cloud-native Entra-only groups. Daily refresh with current group membership counts.",
+      "source_system": "ADDS + Microsoft Entra ID (unified view)",
+      "update_frequency": "Daily refresh",
+      "columns": {
+        "_note": "Contains ALL groups from both ADDS and Entra ID. Use IsCloudNative column to distinguish group origin.",
+        "RecordID": {
+          "description": "Internal database record identifier",
+          "data_type": "int",
+          "importance": "System-generated primary key"
+        },
+        "GroupDisplayName": {
+          "description": "Display name of the group",
+          "data_type": "string",
+          "importance": "Primary human-readable group identifier"
+        },
+        "GroupID": {
+          "description": "Unique group identifier (GUID). For ADDS groups, this is the objectGUID; for Entra groups, this is the Entra ID Object ID",
+          "data_type": "string",
+          "importance": "CRITICAL - Unique identifier for the group",
+          "usage_note": "Format differs between ADDS and Entra groups"
+        },
+        "GroupTypes": {
+          "description": "Group type classification. Blank for ADDS groups. For Entra groups: Unified (Microsoft 365), DynamicMembership, Security, Distribution",
+          "data_type": "string",
+          "possible_values": [
+            "",
+            "Unified",
+            "DynamicMembership",
+            "Security",
+            "Distribution"
+          ],
+          "usage_note": "Always blank/empty for ADDS groups (IsCloudNative = False). Populated for Entra-only groups."
+        },
+        "OnPremisesSamAccountName": {
+          "description": "SAM account name from on-premise Active Directory. Populated for ADDS groups (IsCloudNative = False). May be blank for Entra-only groups.",
+          "data_type": "string",
+          "importance": "Use in combination with IsCloudNative to identify group origin",
+          "usage_note": "Populated for ADDS groups, blank/NULL for cloud-only Entra groups"
+        },
+        "Visibility": {
+          "description": "Group visibility setting (Public, Private, HiddenMembership). Typically blank for ADDS groups.",
+          "data_type": "string",
+          "possible_values": [
+            "Public",
+            "Private",
+            "HiddenMembership",
+            ""
+          ],
+          "usage_note": "Primarily applies to Entra/Microsoft 365 groups. ADDS groups typically have blank visibility."
+        },
+        "IsCloudNative": {
+          "description": "CRITICAL FIELD - Indicates group origin and type. False = ADDS group (on-premise, may replicate to Entra). True = Entra-only group (cloud-native, created in Entra ID).",
+          "data_type": "boolean",
+          "importance": "CRITICAL - Primary field to distinguish ADDS vs Entra groups",
+          "possible_values": [
+            true,
+            false
+          ],
+          "usage_note": "False = ADDS group (on-prem), True = Entra-only group (cloud). Use this as primary filter to separate group types."
+        },
+        "IsDynamic": {
+          "description": "Indicates if group uses dynamic membership rules based on user/device attributes. Always False for ADDS groups.",
+          "data_type": "boolean",
+          "importance": "Use to identify groups with automated membership",
+          "possible_values": [
+            true,
+            false
+          ],
+          "usage_note": "True = dynamic membership (Entra feature), False = static membership. All ADDS groups have IsDynamic = False."
+        },
+        "MemberCount": {
+          "description": "Current number of members (users, devices, or groups) in the group",
+          "data_type": "integer",
+          "importance": "Use to identify empty groups or analyze group sizes",
+          "usage_note": "0 indicates empty group (potential cleanup candidate)"
+        }
+      },
+      "business_rules": [
+        "Contains ALL groups from both ADDS (on-premise) and Entra ID (cloud)",
+        "IsCloudNative = False: ADDS group (on-premise) that may replicate/sync to Entra ID",
+        "IsCloudNative = True: Entra-only group (cloud-native, created directly in Entra ID)",
+        "ADDS groups (IsCloudNative = False) always have: GroupTypes = blank, Visibility = blank, IsDynamic = False",
+        "Entra-only groups (IsCloudNative = True) have: OnPremisesSamAccountName = blank/NULL",
+        "Dynamic groups (IsDynamic = True) only exist in Entra ID (IsCloudNative = True)",
+        "Groups with MemberCount = 0 may be orphaned and candidates for cleanup",
+        "Microsoft 365 groups have GroupTypes containing 'Unified' and are always Entra groups (IsCloudNative = True)"
+      ],
+      "common_queries": [
+        "Total number of groups (all sources)",
+        "ADDS groups only (IsCloudNative = False)",
+        "Entra-only groups (IsCloudNative = True)",
+        "Cloud-native vs on-premise group counts (GROUP BY IsCloudNative)",
+        "Dynamic vs static group distribution (IsDynamic)",
+        "Groups with zero members (MemberCount = 0) - orphaned groups for cleanup",
+        "Largest groups by member count (ORDER BY MemberCount DESC)",
+        "Microsoft 365 groups (GroupTypes LIKE '%Unified%')",
+        "ADDS groups that replicate to Entra (IsCloudNative = False)",
+        "Groups by visibility setting (Entra groups only)",
+        "Empty ADDS groups vs empty Entra groups"
+      ],
+      "joins": {
+        "to_license_assignments": {
+          "target_dataset": "user_license_assignments",
+          "description": "Identify groups used for license assignment (check AssignedByGroup column)"
+        }
+      },
+      "related_datasets": [
+        "user_license_assignments"
+      ],
+      "usage_tip": "Use IsCloudNative to filter group types: False = ADDS groups (on-prem), True = Entra-only groups (cloud). Filter on MemberCount = 0 to find orphaned groups for cleanup. Remember: ADDS groups always have IsCloudNative = False, IsDynamic = False, blank GroupTypes, and blank Visibility. Use get_schema_db(schema_name='mcp', table_name='vw_All_Groups') to see all available columns.",
+      "comparison_note": "Use IsCloudNative column to distinguish: False = ADDS groups (was adds_groups.csv), True = Entra-only groups (was entra_groups.csv).",
+      "cleanup_candidates": [
+        "Groups with MemberCount = 0 (empty groups from either system)",
+        "ADDS groups (IsCloudNative = False) with no members",
+        "Entra-only groups (IsCloudNative = True) with no members and no recent activity",
+        "Groups with generic names that may be obsolete"
+      ],
+      "filtering_examples": [
+        "ADDS groups only: WHERE IsCloudNative = 0 (or False)",
+        "Entra-only groups: WHERE IsCloudNative = 1 (or True)",
+        "ADDS groups with members: WHERE IsCloudNative = 0 AND MemberCount > 0",
+        "Empty Entra groups: WHERE IsCloudNative = 1 AND MemberCount = 0",
+        "Dynamic Entra groups: WHERE IsCloudNative = 1 AND IsDynamic = 1"
+      ]
+    },
+    "mcp_it_azure_subscription_bill": {
+      "source_type": "database",
+      "database_schema": "mcp",
+      "database_table": "it_azure_subscription_bill",
+      "category": "Finance",
+      "description": "Complete Azure subscription billing data for GDEP subscription with aggregated costs and resource details. Includes historical billing periods and current resource status.",
+      "source_system": "Azure Cost Management + Azure Resource Manager",
+      "update_frequency": "Monthly (billing data) + Daily (resource status)",
+      "columns": {
+        "_note": "Most column names are self-descriptive Azure billing fields. Key columns documented below.",
+        "BillingMonth": {
+          "description": "Billing period represented as the first day of the month (e.g., 2024-01-01 for January 2024 bill)",
+          "data_type": "date",
+          "format": "YYYY-MM-01",
+          "importance": "CRITICAL - Use for time-based billing analysis and trending"
+        },
+        "TotalCost": {
+          "description": "Aggregated total cost in billing currency for the resource/meter combination during the billing period",
+          "data_type": "decimal",
+          "importance": "CRITICAL - Primary cost metric for financial analysis"
+        },
+        "IsActive": {
+          "description": "Indicates whether the Azure resource currently exists. True = resource still active, False = resource has been deleted/deallocated",
+          "data_type": "boolean",
+          "importance": "CRITICAL - Use to identify costs for deleted resources or current spending",
+          "usage_note": "Filter IsActive = 1 for current resources, IsActive = 0 for historical/deleted resources"
+        },
+        "AzureResourceId": {
+          "description": "Full Azure Resource ID path used for joining billing data to resource details",
+          "data_type": "string",
+          "importance": "Primary key for resource identification"
+        },
+        "ResourceName": {
+          "description": "Human-readable name of the Azure resource",
+          "data_type": "string"
+        },
+        "ResourceType": {
+          "description": "Primary Azure resource type classification",
+          "data_type": "string"
+        },
+        "ResourceSubType": {
+          "description": "Secondary Azure resource type classification for additional categorization",
+          "data_type": "string"
+        },
+        "PricingModel": {
+          "description": "Pricing model used for billing (e.g., On-Demand, Reservation, Savings Plan)",
+          "data_type": "string"
+        },
+        "ChargeType": {
+          "description": "Type of charge (e.g., Usage, Purchase, Refund, Tax)",
+          "data_type": "string"
+        },
+        "CommitmentTerm": {
+          "description": "Commitment term length for reserved instances or savings plans (e.g., 1 year, 3 years)",
+          "data_type": "string"
+        }
+      },
+      "business_rules": [
+        "Data is aggregated by billing month (first day of month), resource, and meter combination",
+        "TotalCost represents the sum of all costs for the specific resource/meter/billing period",
+        "IsActive reflects current resource status - resource may have been active during billing period but deleted since",
+        "One row per unique combination of billing month, resource, and meter category",
+        "Includes both active and deleted resources for complete historical cost tracking"
+      ],
+      "common_queries": [
+        "Total Azure spend by billing month",
+        "Cost breakdown by resource group",
+        "Cost breakdown by service family or meter category",
+        "Monthly spending trends over time",
+        "Identify costs for deleted resources (IsActive = 0)",
+        "Current month spending for active resources only",
+        "Reservation vs on-demand cost comparison",
+        "Most expensive resources by total cost",
+        "Cost analysis by location/region",
+        "Unused or waste spending (deleted resources with recent costs)"
+      ],
+      "joins": {
+        "to_resource_inventory": {
+          "description": "Can join to resource inventory datasets using AzureResourceId or ResourceName",
+          "usage_note": "Cross-reference with combined_asset_inventory or virtual_machines_inventory for additional resource metadata"
+        }
+      },
+      "related_datasets": [
+        "mcp_it_azure_virtual_machines",
+        "combined_asset_inventory"
+      ],
+      "usage_tip": "Use BillingMonth for time-based analysis. Filter on IsActive to separate current vs historical resource costs. Group by ServiceFamily or MeterCategory for service-level cost analysis. Use ResourceGroup for departmental chargeback reporting. Use get_schema_db(schema_name='mcp', table_name='vw_Azure_GDEP_Billing') to see all available columns.",
+      "comparison_note": "This view provides complete historical billing data with resource details, while azure_billing_mtd provides month-to-date snapshot files. Use this view for trend analysis across multiple months and for tracking deleted resources."
+    },
+    "mcp_it_user_devices_registered_in_entra": {
+      "source_type": "database",
+      "database_schema": "mcp",
+      "database_table": "it_user_devices_registered_in_entra",
+      "category": "Identity_Management",
+      "description": "All devices registered in Entra ID (Azure AD) that users have used to log into Microsoft/Office 365 products. Retrieved via Microsoft Graph API with daily full refresh.",
+      "source_system": "Microsoft Entra ID (via Graph API)",
+      "update_frequency": "Daily full refresh (complete reload with current data)",
+      "columns": {
+        "_note": "Most column names are self-descriptive Microsoft Graph device attributes. Key join and status columns documented below.",
+        "RecordID": {
+          "description": "Internal database record identifier",
+          "data_type": "int",
+          "importance": "System-generated primary key"
+        },
+        "LastSignInDateTime": {
+          "description": "Approximate last date and time the device was used to sign in to Entra ID. Updated periodically, not real-time.",
+          "data_type": "datetime",
+          "importance": "Use to identify stale/inactive devices",
+          "usage_note": "This is approximate and may lag actual sign-in by hours or days"
+        },
+        "DeviceID": {
+          "description": "Unique device identifier (GUID) in Entra ID",
+          "data_type": "string",
+          "importance": "Primary device identifier for tracking specific devices"
+        },
+        "DeviceName": {
+          "description": "Display name of the device as shown in Entra ID",
+          "data_type": "string",
+          "usage_note": "User-friendly name, may not be unique"
+        },
+        "EntraDeviceObjectID": {
+          "description": "Entra ID Object ID for the device",
+          "data_type": "string",
+          "importance": "Alternative device identifier in Entra ID"
+        },
+        "IsCompliant": {
+          "description": "Indicates whether the device meets organizational compliance policies configured in Intune/Entra ID",
+          "data_type": "boolean",
+          "importance": "CRITICAL - Use to identify non-compliant devices that may pose security risks",
+          "possible_values": [
+            true,
+            false
+          ]
+        },
+        "IsManaged": {
+          "description": "Indicates whether the device is managed by an MDM solution (typically Microsoft Intune)",
+          "data_type": "boolean",
+          "importance": "CRITICAL - Use to identify unmanaged/BYOD devices",
+          "possible_values": [
+            true,
+            false
+          ]
+        },
+        "Manufacturer": {
+          "description": "Device manufacturer as reported by the device (e.g., Apple, Dell, HP, Samsung, Microsoft)",
+          "data_type": "string"
+        },
+        "Model": {
+          "description": "Device model as reported by the device (e.g., iPhone 14, Surface Pro 9, ThinkPad X1)",
+          "data_type": "string"
+        },
+        "OperatingSystem": {
+          "description": "Operating system type running on the device",
+          "data_type": "string",
+          "possible_values": [
+            "Windows",
+            "iOS",
+            "Android",
+            "macOS",
+            "Linux",
+            "other"
+          ],
+          "usage_note": "Use for OS-level analysis and filtering"
+        },
+        "OSVersion": {
+          "description": "Operating system version number (e.g., '10.0.22631', 'iOS 17.2')",
+          "data_type": "string",
+          "usage_note": "Use to identify outdated OS versions requiring updates"
+        },
+        "DeviceOwnership": {
+          "description": "Ownership classification of the device",
+          "data_type": "string",
+          "possible_values": [
+            "Corporate",
+            "Personal",
+            "Unknown"
+          ],
+          "importance": "Use to distinguish company-owned vs BYOD devices"
+        },
+        "EntraUserID": {
+          "description": "Entra user GUID of the device owner/primary user. JOIN KEY to vw_Identity_Master (Entra_UserGuid column) or idp_hr.csv (entra_id column).",
+          "data_type": "string",
+          "importance": "CRITICAL - Use for joins to get user details (name, department, manager, etc.)"
+        },
+        "UserIPAddress": {
+          "description": "IP address associated with the user's device during authentication",
+          "data_type": "string",
+          "usage_note": "May be null or empty for some devices"
+        },
+        "UserPrincipalName": {
+          "description": "User Principal Name (UPN) of the device owner in format user@domain.com",
+          "data_type": "string",
+          "format": "email"
+        },
+        "ManagementType": {
+          "description": "Type of management applied to the device",
+          "data_type": "string",
+          "possible_values": [
+            "MDM",
+            "EAS",
+            "ConfigManager",
+            "None",
+            "Unknown"
+          ],
+          "usage_note": "MDM = Modern Device Management (Intune), EAS = Exchange ActiveSync, ConfigManager = Microsoft Endpoint Configuration Manager"
+        }
+      },
+      "business_rules": [
+        "Daily full refresh from Microsoft Graph API - complete reload with current data",
+        "Devices appear when users authenticate to Microsoft services (Office 365, Teams, etc.)",
+        "Multiple devices can belong to one user",
+        "Includes both managed (corporate) and unmanaged (BYOD/personal) devices",
+        "LastSignInDateTime is approximate and updated periodically by Microsoft",
+        "Compliance status reflects current state based on Intune/Conditional Access policies"
+      ],
+      "common_queries": [
+        "Total device count by operating system",
+        "Compliant vs non-compliant device counts (IsCompliant)",
+        "Managed vs unmanaged devices (IsManaged)",
+        "Devices by ownership type (Corporate vs Personal vs Unknown)",
+        "Device count per user",
+        "Devices by manufacturer/model",
+        "Inactive devices (LastSignInDateTime older than X days)",
+        "Non-compliant devices requiring attention",
+        "BYOD/personal devices accessing corporate resources",
+        "Devices by management type",
+        "Outdated OS versions requiring updates"
+      ],
+      "joins": {
+        "to_user_details": {
+          "target_dataset": "identity_master",
+          "join_condition": "EntraUserID = Entra_UserGuid",
+          "description": "Join to identity_master to get employee details (name, department, title, manager, etc.)"
+        }
+      },
+      "related_datasets": [
+        "identity_master"
+      ],
+      "usage_tip": "Join with identity_master on EntraUserID to get employee information (department, manager, location). Filter on IsCompliant = 0 to identify security risks. Filter on IsManaged = 0 to find unmanaged BYOD devices. Use LastSignInDateTime to identify stale devices that may need cleanup. Use DeviceOwnership to separate corporate from personal devices. Use get_schema_db(schema_name='mcp', table_name='vw_Entra_User_Devices') to see all available columns.",
+      "comparison_note": "This database view provides the SAME data as entra_user_devices.csv file but with improved column names and database performance. Use this for better query performance and when working with other database views.",
+      "security_note": "Non-compliant or unmanaged devices accessing corporate resources may pose security risks. Use IsCompliant and IsManaged flags to identify and remediate these devices."
+    },
+    "mcp_it_identity_master": {
+      "source_type": "database",
+      "database_schema": "mcp",
+      "database_table": "it_identity_master",
+      "category": "Identity_Management",
+      "description": "Master identity dataset merging ADDS, Entra ID, and HR system attributes for all users (active and inactive) into a single row per person. This is the authoritative source for user information. Daily full refresh with latest data from all source systems.",
+      "source_system": "ADDS + Entra ID + HR System (merged)",
+      "update_frequency": "Daily full refresh (not snapshot - complete reload with current data)",
+      "columns": {
+        "_note": "Column names use source system prefixes (ADDS_, Entra_, HR_) to indicate data origin. Critical columns for joins and filtering documented below.",
+        "Entra_UserGuid": {
+          "description": "Entra user GUID. JOIN KEY from entra_user_devices.csv (user_id column).",
+          "data_type": "string",
+          "importance": "CRITICAL - Primary key for joins to Entra-based datasets"
+        },
+        "ADDS_CommonName": {
+          "description": "Active Directory Common Name (typically 'FirstName LastName'). JOIN KEY from service_desk_incidents (requester column).",
+          "data_type": "string",
+          "importance": "CRITICAL - Use for joins to service desk data and display purposes"
+        },
+        "Entra_ManagerEmail": {
+          "description": "Manager's email address in format firstname.lastname@domain.com",
+          "data_type": "string",
+          "format": "email",
+          "usage_note": "May require regex to extract name parts for matching with ADDS_CommonName format (FirstName LastName)"
+        },
+        "Entra_UserType": {
+          "description": "Entra user account classification. Can be blank or one of several types.",
+          "possible_values": [
+            "",
+            "Admin Account (replicated)",
+            "Generic Account (replicated)",
+            "Guest",
+            "Member",
+            "others",
+            "room",
+            "Service Account (not replicated)",
+            "Service Account (replicated)",
+            "Shared Mailbox",
+            "Teams Phone",
+            "User Mailbox"
+          ],
+          "note": "'replicated' means present in ADDS and synced to Entra"
+        },
+        "Source_ADDS_Entra": {
+          "description": "Indicates presence in identity systems",
+          "possible_values": {
+            "merged": "User exists in BOTH ADDS and Entra",
+            "entra": "User exists ONLY in Entra (cloud-only)",
+            "adds": "User exists ONLY in ADDS (not synced to cloud)"
+          },
+          "importance": "CRITICAL - Use to identify sync status"
+        },
+        "Source_Identity_HR": {
+          "description": "Indicates presence across identity systems and HR",
+          "possible_values": {
+            "merged": "User exists in (ADDS or Entra) AND in HR system",
+            "idp": "User exists ONLY in identity systems (ADDS or Entra), not in HR",
+            "hr": "User exists ONLY in HR system, no identity accounts"
+          },
+          "importance": "CRITICAL - Use to identify orphaned accounts or HR-only records"
+        },
+        "HR_PositionStatus": {
+          "description": "Current employment status from HR system",
+          "usage_note": "Use to identify active vs terminated employees"
+        },
+        "HR_AssociateID": {
+          "description": "Unique employee identifier in HR system",
+          "data_type": "string",
+          "usage_note": "Can join to adp_employee_daily_snapshot for historical data"
+        },
+        "HR_RegularPayRateCode": {
+          "description": "Employee classification code",
+          "possible_values": [
+            "H",
+            "S",
+            ""
+          ],
+          "usage_note": "H = Hourly, S = Salaried, blank = typically consultant or other"
+        },
+        "Entra_AccountEnabled": {
+          "description": "Whether the Entra ID account is enabled for sign-in",
+          "data_type": "boolean"
+        },
+        "Entra_IsMfaRegistered": {
+          "description": "Whether user has registered for Multi-Factor Authentication",
+          "data_type": "boolean"
+        }
+      },
+      "business_rules": [
+        "Daily full refresh - complete reload with latest data from ADDS, Entra, and HR",
+        "One row per person - all ADDS, Entra, and HR attributes merged",
+        "Includes both active and inactive users",
+        "Column prefixes indicate source system (ADDS_, Entra_, HR_)",
+        "Users can exist in one, two, or all three systems",
+        "This is the master user dataset - use for user lookups and joins",
+        "NOT a historical snapshot - shows current state only (use adp_employee_daily_snapshot for history)"
+      ],
+      "common_queries": [
+        "Users in ADDS but not Entra (Source_ADDS_Entra = 'adds')",
+        "Cloud-only users (Source_ADDS_Entra = 'entra')",
+        "Orphaned identity accounts (Source_Identity_HR = 'idp')",
+        "HR records without identity accounts (Source_Identity_HR = 'hr')",
+        "Count by user type (Entra_UserType)",
+        "Service accounts, shared mailboxes, room accounts",
+        "Active vs terminated users (HR_PositionStatus)",
+        "Users without MFA registration (Entra_IsMfaRegistered = 0)",
+        "Enabled vs disabled accounts (Entra_AccountEnabled)",
+        "Users by department, location, or manager",
+        "Sync status analysis (Source_ADDS_Entra)",
+        "Last sign-in activity analysis"
+      ],
+      "joins": {
+        "from_user_devices": {
+          "source_dataset": "entra_user_devices",
+          "join_condition": "Entra_UserGuid = EntraUserID",
+          "description": "Join from entra_user_devices to get user details"
+        },
+        "from_service_desk": {
+          "source_dataset": "service_desk_incidents",
+          "join_condition": "ADDS_CommonName = requester",
+          "description": "Join from service_desk_incidents to get user details for ticket requester"
+        },
+        "to_employee_history": {
+          "target_dataset": "adp_employee_daily_snapshot",
+          "join_condition": "HR_AssociateID = Associate_ID",
+          "description": "Join to adp_employee_daily_snapshot for historical employee data and rehire tracking"
+        }
+      },
+      "related_datasets": [
+        "entra_user_devices",
+        "adds_groups",
+        "entra_groups",
+        "accounts_to_be_deleted",
+        "service_desk_incidents",
+        "orphan_avd_profiles",
+        "adp_employee_daily_snapshot",
+        "user_license_assignments"
+      ],
+      "usage_tip": "This is the PRIMARY user lookup table for current data. Use column prefixes (ADDS_, Entra_, HR_) to understand data source. Check Source_ADDS_Entra and Source_Identity_HR to understand sync/presence status. For organizational queries, use Entra_ManagerEmail (requires regex to match with ADDS_CommonName format). For historical employee data and rehire tracking, join to adp_employee_daily_snapshot using HR_AssociateID. Use get_schema_db(schema_name='mcp', table_name='vw_Identity_Master') to explore all columns.",
+      "comparison_note": "This database view provides the SAME data as idp_hr.csv file but with improved column names and database performance. Use this for current user state. For historical snapshots and tracking changes over time, use adp_employee_daily_snapshot instead."
+    },
+    "mcp_it_computers_and_servers_registered_in_adds": {
+      "source_type": "database",
+      "database_schema": "mcp",
+      "database_table": "it_computers_and_servers_registered_in_adds",
+      "category": "IT_Operations",
+      "description": "Inventory of computer objects from Active Directory Domain Services (ADDS) with staleness tracking. Use to identify inactive computer accounts that may need cleanup.",
+      "source_system": "ADDS",
+      "update_frequency": "Daily refresh",
+      "columns": {
+        "_note": "Most column names are self-descriptive. Key staleness indicator and identifiers documented below.",
+        "RecordID": {
+          "description": "Internal database record identifier",
+          "data_type": "int",
+          "importance": "System-generated primary key"
+        },
+        "ComputerName": {
+          "description": "Computer name from Active Directory (NetBIOS name)",
+          "data_type": "string",
+          "importance": "Primary computer identifier",
+          "usage_note": "Typically matches hostname"
+        },
+        "OperatingSystem": {
+          "description": "Operating system type as reported by Active Directory",
+          "data_type": "string",
+          "possible_values": [
+            "Windows Server 2019",
+            "Windows Server 2022",
+            "Windows 11",
+            "Windows 10",
+            "others"
+          ],
+          "usage_note": "Use for OS-level analysis and identifying unsupported OS versions"
+        },
+        "OSVersion": {
+          "description": "Detailed operating system version number",
+          "data_type": "string",
+          "usage_note": "More granular than OperatingSystem; includes build numbers"
+        },
+        "DaysSinceLastContact": {
+          "description": "Number of days since this computer object last communicated with the Domain Controller (authenticated to AD)",
+          "data_type": "integer",
+          "importance": "CRITICAL - Use to identify stale/inactive computer accounts",
+          "usage_note": "Higher values indicate potentially abandoned or offline computers. Common thresholds: 90 days = stale, 180 days = candidate for deletion"
+        },
+        "DistinguishedName": {
+          "description": "Active Directory Distinguished Name (full LDAP path of the computer object)",
+          "data_type": "string",
+          "importance": "Unique AD identifier, shows OU structure",
+          "usage_note": "Use to identify computer location in AD organizational structure"
+        },
+        "DNSHostName": {
+          "description": "Fully Qualified Domain Name (FQDN) of the computer",
+          "data_type": "string",
+          "format": "computername.domain.com",
+          "usage_note": "Full DNS name; use for network identification and DNS queries"
+        }
+      },
+      "business_rules": [
+        "Contains computer objects registered in Active Directory",
+        "Last communication date calculated from AD pwdLastSet and lastLogonTimestamp attributes",
+        "Stale computer accounts (high DaysSinceLastContact) may need cleanup",
+        "DaysSinceLastContact is calculated from the most recent of password change or last logon",
+        "Includes workstations, servers, and other domain-joined devices"
+      ],
+      "common_queries": [
+        "Total computer count",
+        "Computers not seen in 90+ days (stale accounts)",
+        "Computers not seen in 180+ days (candidates for deletion)",
+        "Most recently active computers (ORDER BY DaysSinceLastContact ASC)",
+        "Average days since last contact",
+        "Distribution of computer activity (GROUP BY DaysSinceLastContact ranges)",
+        "Computers by operating system type",
+        "Computers by OU (using DistinguishedName)",
+        "Inactive computers by OS version (identify abandoned legacy systems)"
+      ],
+      "related_datasets": [
+        "combined_asset_inventory",
+        "internal_servers_inventory"
+      ],
+      "usage_tip": "Focus on DaysSinceLastContact to identify inactive computer accounts. Common cleanup thresholds: 90 days = investigate, 180 days = strong deletion candidate. Use DistinguishedName to identify OU location for targeted cleanup. Filter by OperatingSystem to find unsupported OS versions. Use get_schema_db(schema_name='mcp', table_name='vw_Internal_Computers_Inventory') to see all available columns.",
+      "cleanup_guidelines": [
+        "Computers with DaysSinceLastContact > 90: Investigate and document reason for inactivity",
+        "Computers with DaysSinceLastContact > 180: Strong candidates for deletion",
+        "Computers with DaysSinceLastContact > 365: Should be removed unless business justification exists",
+        "Always verify with computer owner before deletion"
+      ]
+    },
+    "mcp_it_servers_registered_in_adds": {
+      "source_type": "database",
+      "database_schema": "mcp",
+      "database_table": "it_servers_registered_in_adds",
+      "category": "IT_Operations",
+      "description": "Application-centric server inventory listing all applications, the servers they run on, application owners, and environment classifications. Manually maintained CMDB data focused on what applications run where and who owns them.",
+      "source_system": "Manual/CMDB",
+      "update_frequency": "Manual updates (as changes occur)",
+      "columns": {
+        "_note": "Column names are self-descriptive. This is application-focused inventory linking apps to servers and owners.",
+        "ServerName": {
+          "description": "Name of the server hosting the application",
+          "data_type": "string",
+          "importance": "Primary server identifier",
+          "usage_note": "One server may host multiple applications (multiple rows)"
+        },
+        "ServerLocation": {
+          "description": "Physical or logical location of the server (e.g., data center, cloud region, office location)",
+          "data_type": "string",
+          "usage_note": "Use for location-based analysis and disaster recovery planning"
+        },
+        "OperatingSystem": {
+          "description": "Operating system running on the server",
+          "data_type": "string",
+          "possible_values": [
+            "Windows Server 2019",
+            "Windows Server 2022",
+            "Linux",
+            "Ubuntu",
+            "RHEL",
+            "others"
+          ],
+          "usage_note": "Use for OS standardization analysis and patch management planning"
+        },
+        "ApplicationName": {
+          "description": "Name of the application hosted on this server",
+          "data_type": "string",
+          "importance": "CRITICAL - Primary application identifier",
+          "usage_note": "One application may run on multiple servers (clustered/distributed apps)"
+        },
+        "Environment": {
+          "description": "Environment classification for the server/application deployment",
+          "data_type": "string",
+          "possible_values": [
+            "Production",
+            "Development",
+            "Test",
+            "QA",
+            "Staging",
+            "UAT",
+            "DR",
+            "others"
+          ],
+          "importance": "CRITICAL - Use to filter production vs non-production systems",
+          "usage_note": "Critical for change management and maintenance window planning"
+        },
+        "ApplicationCategory": {
+          "description": "Business or technical category classification for the application",
+          "data_type": "string",
+          "usage_note": "Use for grouping applications by business function or technical stack"
+        },
+        "Description": {
+          "description": "Detailed description of the application or server purpose",
+          "data_type": "string",
+          "usage_note": "Provides context about application function and business purpose"
+        },
+        "ApplicationOwner": {
+          "description": "Business or technical owner responsible for the application",
+          "data_type": "string",
+          "importance": "CRITICAL - Use for ownership accountability and communication",
+          "usage_note": "Contact person for application-related questions and change approvals"
+        }
+      },
+      "business_rules": [
+        "Application-focused view (not just server hardware inventory)",
+        "One row per application-server combination",
+        "Links applications to their hosting servers and owners",
+        "Same server may appear multiple times if hosting multiple applications",
+        "Same application may appear multiple times if running on multiple servers (clusters, load balancing)",
+        "Categorizes by environment (Production, Dev, Test, QA, etc.) for change management",
+        "Manually maintained - may require periodic validation for accuracy"
+      ],
+      "common_queries": [
+        "List all applications and their servers",
+        "Applications by owner (GROUP BY ApplicationOwner)",
+        "Servers by environment (Production vs Non-Production)",
+        "Find servers hosting a specific application (WHERE ApplicationName = '...')",
+        "Application inventory count (COUNT DISTINCT ApplicationName)",
+        "Owners with most applications (COUNT applications per ApplicationOwner)",
+        "Production vs Development server counts (GROUP BY Environment)",
+        "Applications by location (GROUP BY ServerLocation)",
+        "Servers by operating system (GROUP BY OperatingSystem)",
+        "All applications owned by specific person (WHERE ApplicationOwner = '...')",
+        "Multi-server applications (applications appearing on multiple servers)"
+      ],
+      "joins": {
+        "to_asset_inventory": {
+          "target_dataset": "combined_asset_inventory",
+          "join_condition": "ServerName or ServerLocation",
+          "description": "Join to combined_asset_inventory for additional hardware details and support status"
+        },
+        "to_nagios_monitoring": {
+          "target_dataset": "missing_server_in_nagios",
+          "join_condition": "ServerName",
+          "description": "Cross-reference to identify applications on unmonitored servers"
+        },
+        "to_computers_inventory": {
+          "target_dataset": "internal_computers_inventory",
+          "join_condition": "ServerName = ComputerName",
+          "description": "Join to computer inventory for AD registration and staleness data"
+        }
+      },
+      "related_datasets": [
+        "combined_asset_inventory",
+        "internal_computers_inventory",
+        "missing_server_in_nagios"
+      ],
+      "usage_tip": "This is application-centric, not just hardware inventory. Use to understand what runs where and who owns it. Filter on Environment to separate production from non-production systems. Group by ApplicationOwner for ownership analysis. One server may host multiple applications (multiple rows), and one application may span multiple servers (distributed/clustered). Use get_schema_db(schema_name='mcp', table_name='vw_Internal_Servers_Inventory') to explore all columns.",
+      "use_cases": [
+        "Application portfolio management - what apps do we have and who owns them",
+        "Server consolidation planning - identify servers hosting few applications",
+        "Disaster recovery planning - identify production applications and their dependencies",
+        "Change management - identify application owners for change approvals",
+        "Environment segregation - ensure proper separation of prod vs non-prod",
+        "Capacity planning - identify heavily loaded servers hosting many applications",
+        "Ownership accountability - track who is responsible for each application"
+      ],
+      "data_quality_notes": [
+        "Manually maintained - requires periodic review for accuracy",
+        "Validate ApplicationOwner information is current (people may change roles)",
+        "Confirm Environment classifications are correct (apps may move prod to DR, etc.)",
+        "Check for duplicate or conflicting entries",
+        "Verify server names match actual infrastructure"
+      ]
+    },
+    "mcp_it_user_license_assignments": {
+      "source_type": "database",
+      "database_schema": "mcp",
+      "database_table": "it_user_license_assignments",
+      "category": "IT_Operations",
+      "description": "Microsoft 365 license assignments for all users including regular users and service accounts. Shows which licenses are assigned, whether assigned directly or via group, combined with user identity and HR attributes for comprehensive license management.",
+      "source_system": "Microsoft Entra ID + ADDS + HR System (merged)",
+      "update_frequency": "Daily full refresh",
+      "columns": {
+        "_note": "Combines license data with identity and HR information. Key columns for license management documented below.",
+        "Entra_DisplayName": {
+          "description": "User display name from Entra ID. Can be a real person or a service account.",
+          "data_type": "string",
+          "importance": "User identifier - includes both human users and service accounts"
+        },
+        "LicenseSKUName": {
+          "description": "Microsoft 365 license SKU name (e.g., 'Office 365 E3', 'Microsoft 365 E5', 'Power BI Pro')",
+          "data_type": "string",
+          "importance": "CRITICAL - Identifies the specific license type assigned to the user",
+          "usage_note": "Use to analyze license distribution and costs across the organization"
+        },
+        "AssignedByGroup": {
+          "description": "Shows how license was assigned. Either contains the group name through which license was assigned, or 'Direct Assignment' if assigned directly to the account.",
+          "data_type": "string",
+          "importance": "CRITICAL - Use to understand license assignment method and identify direct assignments that should be managed via groups",
+          "possible_values": [
+            "Direct Assignment",
+            "<group_name>"
+          ],
+          "usage_note": "Best practice is group-based assignment for easier management"
+        },
+        "Entra_AccountEnabled": {
+          "description": "Whether the Entra ID account is enabled for sign-in",
+          "data_type": "boolean",
+          "importance": "Use to identify licenses assigned to disabled accounts (potential waste)"
+        },
+        "HR_PositionStatus": {
+          "description": "Current employment status from HR system (e.g., Active, Terminated)",
+          "data_type": "string",
+          "importance": "CRITICAL - Use to identify licenses assigned to terminated employees",
+          "usage_note": "Filter to find licenses that should be reclaimed from inactive employees"
+        },
+        "HR_Location": {
+          "description": "Employee location/office from HR system",
+          "data_type": "string",
+          "usage_note": "Use for location-based license analysis and chargeback"
+        },
+        "HR_RegularPayRateCode": {
+          "description": "Employee classification code from HR system",
+          "data_type": "string",
+          "possible_values": [
+            "H",
+            "S",
+            ""
+          ],
+          "usage_note": "H = Hourly employee, S = Salaried employee, blank = typically consultant or contractor"
+        },
+        "Entra_UserGuid": {
+          "description": "Entra user GUID - unique identifier for joins to other Entra-based datasets",
+          "data_type": "string",
+          "importance": "Primary key for user identification"
+        },
+        "ADDS_CommonName": {
+          "description": "Active Directory Common Name (typically 'FirstName LastName')",
+          "data_type": "string"
+        },
+        "Entra_UserType": {
+          "description": "Entra user account classification",
+          "data_type": "string",
+          "possible_values": [
+            "",
+            "Member",
+            "Guest",
+            "Service Account (replicated)",
+            "Shared Mailbox",
+            "Admin Account (replicated)",
+            "others"
+          ],
+          "usage_note": "Use to segment license analysis by account type"
+        },
+        "HR_Department": {
+          "description": "Home department from HR system",
+          "data_type": "string",
+          "usage_note": "Use for departmental license cost allocation"
+        },
+        "HR_JobTitle": {
+          "description": "Job title from HR system",
+          "data_type": "string",
+          "usage_note": "Analyze license needs by role/title"
+        }
+      },
+      "business_rules": [
+        "Each row represents one license assignment to one user",
+        "Users can have multiple licenses (multiple rows per user)",
+        "Licenses can be assigned directly or through groups",
+        "Direct assignments should generally be converted to group-based assignments for better management",
+        "Includes licenses for active users, disabled accounts, terminated employees, and service accounts",
+        "HR_RegularPayRateCode blank values typically indicate consultants or contractors",
+        "Data is joined from license facts and identity master for comprehensive view"
+      ],
+      "common_queries": [
+        "Total license count by SKU type",
+        "Licenses assigned directly vs via groups (AssignedByGroup)",
+        "License assignments by user",
+        "Direct assignments that should be converted to group-based (AssignedByGroup = 'Direct Assignment')",
+        "License cost analysis by department or location",
+        "Licenses by employee type (HR_RegularPayRateCode: Hourly vs Salaried vs Consultant)",
+        "Service account license assignments (Entra_UserType)",
+        "Licenses assigned to disabled accounts (Entra_AccountEnabled = 0)",
+        "Licenses assigned to terminated employees (HR_PositionStatus = 'Terminated') - reclamation candidates",
+        "License utilization by location",
+        "Unused licenses (disabled or terminated users)",
+        "License distribution by user type"
+      ],
+      "joins": {
+        "to_identity_master": {
+          "description": "Already joined in view - can access all identity and HR attributes through included columns",
+          "note": "View includes key columns from identity_master; join on Entra_UserGuid for additional attributes if needed"
+        },
+        "to_teams_phone": {
+          "target_dataset": "teams_phone_assignments",
+          "join_condition": "Entra_DisplayName or Entra_UserGuid",
+          "description": "Cross-reference license assignments with Teams phone assignments"
+        },
+        "to_user_devices": {
+          "target_dataset": "entra_user_devices",
+          "join_condition": "Entra_UserGuid = EntraUserID",
+          "description": "Correlate license assignments with device usage"
+        }
+      },
+      "related_datasets": [
+        "identity_master",
+        "teams_phone_assignments",
+        "entra_user_devices",
+        "adp_employee_daily_snapshot"
+      ],
+      "usage_tip": "Filter on AssignedByGroup = 'Direct Assignment' to find licenses that should be managed via groups for better governance. Use HR_PositionStatus to identify licenses assigned to terminated employees for reclamation. Filter on Entra_AccountEnabled = 0 to find licenses on disabled accounts. Use HR_RegularPayRateCode to segment by employee type (Hourly/Salaried/Consultant). Use LicenseSKUName to analyze costs by license type. Use get_schema_db(schema_name='mcp', table_name='vw_User_License_Assignments') to see all available columns.",
+      "optimization_opportunities": [
+        "Licenses assigned to disabled accounts (Entra_AccountEnabled = 0)",
+        "Licenses assigned to terminated employees (HR_PositionStatus = 'Terminated')",
+        "Direct license assignments that should use group-based assignment (AssignedByGroup = 'Direct Assignment')",
+        "Service accounts with premium licenses that may not need them"
+      ]
+    }
+  },
+  "categories": {
+    "Identity_Management": {
+      "description": "Files related to Active Directory, user accounts, groups, and identity lifecycle"
+    },
+    "Finance": {
+      "description": "Files related to billing, costs, and financial data"
+    },
+    "IT_Operations": {
+      "description": "Files related to IT infrastructure, hardware/software inventory, and operations"
+    }
+  }
+}

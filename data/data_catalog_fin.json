@@ -1,0 +1,1889 @@
+{
+  "version": "2.0",
+  "last_updated": "2025-11-04",
+  "README": {
+    "overview": "This catalog describes all available SAP financial data sources and how to query them.",
+    "golden_rule": "ALWAYS call get_data_catalog() FIRST before attempting any query.",
+    "tool_selection_rule": "source_type='file' → use execute_polars_sql() with 'self'. source_type='database' → use execute_database_query() with schema.table.",
+    "common_error": "Using wrong tool or wrong table reference causes 100% of query failures. Always check source_type."
+  },
+  "query_decision_tree": {
+    "step_1": "Call get_data_catalog() first",
+    "step_2": "Find dataset that matches the question",
+    "step_3": "Check 'query_tool' field in dataset",
+    "step_4": "Use 'table_reference' in your query ('self' for files, 'schema.table' for database)",
+    "step_5": "Adapt 'example_query' to answer the question"
+  },
+  "anti_patterns": {
+    "NEVER_use_schema_dot_table_for_files": {
+      "wrong": "SELECT * FROM mcp.extract_from_sap_onestream_plbs_get_2025",
+      "right": "SELECT * FROM self",
+      "reason": "CSV files always use 'self' as table name in Polars SQL"
+    },
+    "NEVER_use_self_for_database": {
+      "wrong": "SELECT * FROM self (in execute_database_query)",
+      "right": "SELECT * FROM mcp.fin_ukg_production_hours",
+      "reason": "Database tables require schema.table format"
+    },
+    "NEVER_use_filename_as_table": {
+      "wrong": "SELECT * FROM extract_from_sap_onestream_plbs_get_2025.csv",
+      "right": "SELECT * FROM self"
+    },
+    "NEVER_forget_monthly_filters": {
+      "wrong": "SELECT SUM(amount) FROM self",
+      "right": "SELECT IM_YEAR, IM_MONTH, SUM(amount) FROM self WHERE IM_YEAR = '2025' GROUP BY IM_YEAR, IM_MONTH",
+      "reason": "Monthly data files contain all 12 months. Always filter or group by IM_YEAR and IM_MONTH."
+    }
+  },
+  "datasets": {
+    "extract_from_sap_onestream_plbs_get_2025": {
+      "source_type": "file",
+      "query_tool": "execute_polars_sql",
+      "table_reference": "self",
+      "filename": "extract_from_sap_onestream_plbs_get_2025.csv",
+      "category": "Financial_Accounting",
+      "description": "SAP GL (General Ledger) / P&L Balance Sheet extract from ZSAP_ONESTREAM_PLBS_GET function for year 2025. Contains consolidated financial statement data with year-to-date amounts by account, cost center, and company code. Data is pre-calculated YTD totals, not transaction-level detail.",
+      "source_system": "SAP ECC via RFC ZSAP_ONESTREAM_PLBS_GET (function module IT_OP_TAB)",
+      "sap_function_module": "ZSAP_ONESTREAM_PLBS_GET",
+      "sap_output_table": "IT_OP_TAB",
+      "update_frequency": "Monthly per workflow period (IM_PERIOD parameter)",
+      "data_coverage": "All GL accounts and cost centers for assigned company codes, fiscal year 2025",
+      "fiscal_year_coverage": "Fiscal year 2025",
+      "data_grain": "CompanyCode + Account + CostCenter (summarized YTD amounts)",
+      "record_count_info": "Varies by company code and account structure; typically 500-2000 line items per month",
+      "critical_data_quality_issues": [
+        "Data is YTD (Year-to-Date) not monthly - totals accumulate from period 1 to current period",
+        "YTDQTY and YTDQTY_KEY columns are NOT loaded by OneStream (commented out in connector) - do not rely on quantity data from this source",
+        "YTD_AMT_KEY and YTDQTY_KEY are reference/dimension fields, not amounts - use YTD_AMT and YTD_AMT_GR for financial amounts",
+        "Only one amount field should be used YTD_AMT (local/original currency)"
+      ],
+      "onestream_mapping": {
+        "BUKRS": "Entity (Company Code)",
+        "YEARS": "Year",
+        "PERIOD": "Period (Month)",
+        "ACCOUNT_NUM": "Account (GL Account Number)",
+        "ACCOUNT_DESC": "Account Description (Label)",
+        "COST_CENTER": "UD3 (Cost Center)",
+        "COST_CENTER_DESC": "A1 (Cost Center Description)",
+        "YTD_AMT": "Local/Original Currency Amount (YTD)"
+      },
+      "columns_to_use": [
+        "BUKRS",
+        "IM_MONTH",
+        "IM_YEAR",
+        "ACCOUNT_NUM",
+        "ACCOUNT_DESC",
+        "COST_CENTER",
+        "COST_CENTER_DESC",
+        "YTD_AMT",
+        "YTD_AMT_KEY"
+      ],
+      "columns_to_ignore": [
+        "YEARS",
+        "PERIOD",
+        "YTD_AMT_GR",
+        "YTDQTY_KEY",
+        "YTDQTY",
+        "YTD_AMT_GR_KEY"
+      ],
+      "business_rules": [
+        "CRITICAL: Data is YTD (Year-to-Date cumulative) use latest period for YTD totals",
+        "Quantity columns (YTDQTY, YTDQTY_KEY) are NOT loaded into OneStream - these fields should not be used",
+        "ACCOUNT_NUM uniquely identifies GL line item; combined with COST_CENTER provides cost allocation dimension",
+        "COST_CENTER is primary dimensional attribute - NULL cost center represents corporate/unallocated entries",
+        "Company code 0130 is the only one in USD all othe rcompany codes are in local currency use column YTD_AMT_KEY to detrime currency",
+        "ACCOUNT_DESC and COST_CENTER_DESC provide human-readable labels for reporting",
+        "Negative amounts are credits (expenses, liabilities); positive amounts are debits (assets, revenue)",
+        "Monthly snapshots - compare Period N to Period N-1 to calculate period-specific activity"
+      ],
+      "calculation_rules": [
+        "Monthly Activity = YTD_AMT(Period N) - YTD_AMT(Period N-1) to derive single-period amounts",
+        "Quarterly Summary = YTD_AMT at Period 3, Period 6, Period 9, Period 12",
+        "Year-to-Date Total = Last available YTD_AMT value (typically Period 12 for full year, or current period for in-year analysis)"
+      ],
+      "example_queries": {
+        "current_month_p_and_l": {
+          "question": "What is the P&L for September 2025 (Period 9) by company code?",
+          "query": "SELECT BUKRS as CompanyCode, ACCOUNT_NUM, ACCOUNT_DESC, PERIOD, ROUND(YTD_AMT, 2) as YTD_Amount_USD FROM self WHERE YEARS='2025' AND PERIOD=9 ORDER BY BUKRS, ACCOUNT_NUM",
+          "explanation": "Shows YTD totals through September - use for period-end reporting. Note: These are cumulative YTD, not September-only"
+        },
+        "cost_center_rollup": {
+          "question": "Show consolidated P&L by cost center for Year-End 2025 (Period 12)",
+          "query": "SELECT BUKRS as CompanyCode, COST_CENTER, COST_CENTER_DESC, SUM(CAST(YTD_AMT AS FLOAT)) as Total_Amount_USD FROM self WHERE YEARS='2025' AND PERIOD=12 GROUP BY BUKRS, COST_CENTER, COST_CENTER_DESC ORDER BY BUKRS, COST_CENTER",
+          "explanation": "Aggregates all GL accounts by cost center dimension for departmental P&L analysis"
+        },
+        "account_hierarchy_analysis": {
+          "question": "Show all 2025 activity for a specific account (e.g., Revenue account 4010000)",
+          "query": "SELECT BUKRS, PERIOD, ACCOUNT_NUM, ACCOUNT_DESC, COST_CENTER, COST_CENTER_DESC, ROUND(YTD_AMT, 2) as YTD_Amount FROM self WHERE YEARS='2025' AND ACCOUNT_NUM='4010000' ORDER BY BUKRS, PERIOD",
+          "explanation": "Traces cumulative activity by period for a single account - shows growth from Jan through current month"
+        },
+        "multi_period_trend": {
+          "question": "Show YTD trend for a specific cost center across all 2025 periods",
+          "query": "SELECT PERIOD, SUM(CAST(YTD_AMT AS FLOAT)) as Cumulative_Amount FROM self WHERE YEARS='2025' AND COST_CENTER='1234' GROUP BY PERIOD ORDER BY PERIOD",
+          "explanation": "Shows progressive buildup of YTD balance across the fiscal year"
+        }
+      },
+      "common_queries": [
+        "Period-end P&L reporting (YTD through specific period)",
+        "Monthly activity calculations (derive from YTD differences)",
+        "Cost center profitability analysis",
+        "Account-level trending throughout year",
+        "Company code consolidation and comparison",
+        "Variance analysis (actual vs budget - if budget data available separately)",
+        "GL account balance verification",
+        "Multi-period trend analysis",
+        "Unallocated expense identification",
+        "Departmental/cost center performance"
+      ],
+      "data_type_notes": {
+        "YTD_AMT": "Character field (31 chars) in RFC - may contain leading/trailing spaces or special formatting. Cast as FLOAT/DECIMAL for calculations",
+        "ACCOUNT_NUM": "10-character code - typically 4000000-6999999 range for P&L (4xxx=Revenue, 5xxx=COGS, 6xxx=Expenses), 1000000-3999999 for Balance Sheet (1xxx=Assets, 2xxx=Liabilities, 3xxx=Equity)",
+        "COST_CENTER": "10-character code or NULL - represents organizational/departmental allocation"
+      },
+      "related_datasets": [
+        "cost_center_hierarchy - Cost center organizational structure",
+        "gl_account_hierarchy - Account master data and rollup structure"
+      ],
+      "performance_considerations": [
+        "YTD columns contain pre-aggregated data - minimal aggregation needed for reporting",
+        "Filter by PERIOD early in queries to reduce result set",
+        "COST_CENTER can have high cardinality - consider grouping/rollup for large result sets",
+        "Cast YTD_AMT to numeric types early in queries for calculation efficiency"
+      ],
+      "sql_filtering_best_practices": [
+        "ALWAYS include: WHERE YEARS='2025' to filter to current year",
+        "ALWAYS include: WHERE PERIOD IN (X) or PERIOD<=X for period selection",
+        "Remember data is CUMULATIVE YTD - subtract prior period to get monthly activity",
+        "Use COALESCE() when joining periods to handle missing periods gracefully",
+        "COST_CENTER NULL handling: Explicitly check for NULL if excluding unallocated items",
+        "Account range filtering: Use WHERE ACCOUNT_NUM BETWEEN '4000000' AND '4999999' for revenue-only analysis",
+        "Company code filtering: Include BUKRS in WHERE clause unless intentional consolidation needed"
+      ]
+    },
+    "extract_from_sap_onestream_plbs_get_2026": {
+      "source_type": "file",
+      "query_tool": "execute_polars_sql",
+      "table_reference": "self",
+      "filename": "extract_from_sap_onestream_plbs_get_2026.csv",
+      "category": "Financial_Accounting",
+      "description": "SAP GL (General Ledger) / P&L Balance Sheet extract from ZSAP_ONESTREAM_PLBS_GET function for year 2026. Contains consolidated financial statement data with year-to-date amounts by account, cost center, and company code. Data is pre-calculated YTD totals, not transaction-level detail.",
+      "source_system": "SAP ECC via RFC ZSAP_ONESTREAM_PLBS_GET (function module IT_OP_TAB)",
+      "sap_function_module": "ZSAP_ONESTREAM_PLBS_GET",
+      "sap_output_table": "IT_OP_TAB",
+      "update_frequency": "Monthly per workflow period (IM_PERIOD parameter)",
+      "data_coverage": "All GL accounts and cost centers for assigned company codes, fiscal year 2026",
+      "fiscal_year_coverage": "Fiscal year 2026",
+      "data_grain": "CompanyCode + Account + CostCenter (summarized YTD amounts)",
+      "record_count_info": "Varies by company code and account structure; typically 500-2000 line items per month",
+      "critical_data_quality_issues": [
+        "Data is YTD (Year-to-Date) not monthly - totals accumulate from period 1 to current period",
+        "YTDQTY and YTDQTY_KEY columns are NOT loaded by OneStream (commented out in connector) - do not rely on quantity data from this source",
+        "YTD_AMT_KEY and YTDQTY_KEY are reference/dimension fields, not amounts - use YTD_AMT and YTD_AMT_GR for financial amounts",
+        "Only one amount field shoul dbe used YTD_AMT (local/original currency)"
+      ],
+      "onestream_mapping": {
+        "BUKRS": "Entity (Company Code)",
+        "YEARS": "Year",
+        "PERIOD": "Period (Month)",
+        "ACCOUNT_NUM": "Account (GL Account Number)",
+        "ACCOUNT_DESC": "Account Description (Label)",
+        "COST_CENTER": "UD3 (Cost Center)",
+        "COST_CENTER_DESC": "A1 (Cost Center Description)",
+        "YTD_AMT": "Local/Original Currency Amount (YTD)"
+      },
+      "columns_to_use": [
+        "BUKRS",
+        "IM_MONTH",
+        "IM_YEAR",
+        "ACCOUNT_NUM",
+        "ACCOUNT_DESC",
+        "COST_CENTER",
+        "COST_CENTER_DESC",
+        "YTD_AMT",
+        "YTD_AMT_KEY"
+      ],
+      "columns_to_ignore": [
+        "YEARS",
+        "PERIOD",
+        "YTD_AMT_GR",
+        "YTDQTY_KEY",
+        "YTDQTY",
+        "YTD_AMT_GR_KEY"
+      ],
+      "business_rules": [
+        "CRITICAL: Data is YTD (Year-to-Date cumulative) use latest period for YTD totals",
+        "Quantity columns (YTDQTY, YTDQTY_KEY) are NOT loaded into OneStream - these fields should not be used",
+        "ACCOUNT_NUM uniquely identifies GL line item; combined with COST_CENTER provides cost allocation dimension",
+        "COST_CENTER is primary dimensional attribute - NULL cost center represents corporate/unallocated entries",
+        "Company code 0130 is the only one in USD all othe rcompany codes are in local currency use column YTD_AMT_KEY to detrime currency",
+        "ACCOUNT_DESC and COST_CENTER_DESC provide human-readable labels for reporting",
+        "Negative amounts are credits (expenses, liabilities); positive amounts are debits (assets, revenue)",
+        "Monthly snapshots - compare Period N to Period N-1 to calculate period-specific activity"
+      ],
+      "calculation_rules": [
+        "Monthly Activity = YTD_AMT(Period N) - YTD_AMT(Period N-1) to derive single-period amounts",
+        "Quarterly Summary = YTD_AMT at Period 3, Period 6, Period 9, Period 12",
+        "Year-to-Date Total = Last available YTD_AMT value (typically Period 12 for full year, or current period for in-year analysis)"
+      ],
+      "example_queries": {
+        "current_month_p_and_l": {
+          "question": "What is the P&L for September 2026 (Period 9) by company code?",
+          "query": "SELECT BUKRS as CompanyCode, ACCOUNT_NUM, ACCOUNT_DESC, PERIOD, ROUND(YTD_AMT, 2) as YTD_Amount_USD FROM self WHERE YEARS='2026' AND PERIOD=9 ORDER BY BUKRS, ACCOUNT_NUM",
+          "explanation": "Shows YTD totals through September - use for period-end reporting. Note: These are cumulative YTD, not September-only"
+        },
+        "cost_center_rollup": {
+          "question": "Show consolidated P&L by cost center for Year-End 2026 (Period 12)",
+          "query": "SELECT BUKRS as CompanyCode, COST_CENTER, COST_CENTER_DESC, SUM(CAST(YTD_AMT AS FLOAT)) as Total_Amount_USD FROM self WHERE YEARS='2026' AND PERIOD=12 GROUP BY BUKRS, COST_CENTER, COST_CENTER_DESC ORDER BY BUKRS, COST_CENTER",
+          "explanation": "Aggregates all GL accounts by cost center dimension for departmental P&L analysis"
+        },
+        "account_hierarchy_analysis": {
+          "question": "Show all 2026 activity for a specific account (e.g., Revenue account 4010000)",
+          "query": "SELECT BUKRS, PERIOD, ACCOUNT_NUM, ACCOUNT_DESC, COST_CENTER, COST_CENTER_DESC, ROUND(YTD_AMT, 2) as YTD_Amount FROM self WHERE YEARS='2026' AND ACCOUNT_NUM='4010000' ORDER BY BUKRS, PERIOD",
+          "explanation": "Traces cumulative activity by period for a single account - shows growth from Jan through current month"
+        },
+        "multi_period_trend": {
+          "question": "Show YTD trend for a specific cost center across all 2026 periods",
+          "query": "SELECT PERIOD, SUM(CAST(YTD_AMT AS FLOAT)) as Cumulative_Amount FROM self WHERE YEARS='2026' AND COST_CENTER='1234' GROUP BY PERIOD ORDER BY PERIOD",
+          "explanation": "Shows progressive buildup of YTD balance across the fiscal year"
+        }
+      },
+      "common_queries": [
+        "Period-end P&L reporting (YTD through specific period)",
+        "Monthly activity calculations (derive from YTD differences)",
+        "Cost center profitability analysis",
+        "Account-level trending throughout year",
+        "Company code consolidation and comparison",
+        "Variance analysis (actual vs budget - if budget data available separately)",
+        "GL account balance verification",
+        "Multi-period trend analysis",
+        "Unallocated expense identification",
+        "Departmental/cost center performance"
+      ],
+      "data_type_notes": {
+        "YTD_AMT": "Character field (31 chars) in RFC - may contain leading/trailing spaces or special formatting. Cast as FLOAT/DECIMAL for calculations",
+        "ACCOUNT_NUM": "10-character code - typically 4000000-6999999 range for P&L (4xxx=Revenue, 5xxx=COGS, 6xxx=Expenses), 1000000-3999999 for Balance Sheet (1xxx=Assets, 2xxx=Liabilities, 3xxx=Equity)",
+        "COST_CENTER": "10-character code or NULL - represents organizational/departmental allocation"
+      },
+      "related_datasets": [
+        "cost_center_hierarchy - Cost center organizational structure",
+        "gl_account_hierarchy - Account master data and rollup structure"
+      ],
+      "performance_considerations": [
+        "YTD columns contain pre-aggregated data - minimal aggregation needed for reporting",
+        "Filter by PERIOD early in queries to reduce result set",
+        "COST_CENTER can have high cardinality - consider grouping/rollup for large result sets",
+        "Cast YTD_AMT to numeric types early in queries for calculation efficiency"
+      ],
+      "sql_filtering_best_practices": [
+        "ALWAYS include: WHERE YEARS='2026' to filter to current year",
+        "ALWAYS include: WHERE PERIOD IN (X) or PERIOD<=X for period selection",
+        "Remember data is CUMULATIVE YTD - subtract prior period to get monthly activity",
+        "Use COALESCE() when joining periods to handle missing periods gracefully",
+        "COST_CENTER NULL handling: Explicitly check for NULL if excluding unallocated items",
+        "Account range filtering: Use WHERE ACCOUNT_NUM BETWEEN '4000000' AND '4999999' for revenue-only analysis",
+        "Company code filtering: Include BUKRS in WHERE clause unless intentional consolidation needed"
+      ]
+    },
+    "extract_from_sap_onestream_cost_of_sales_2025": {
+      "source_type": "file",
+      "filename": "extract_from_sap_onestream_cost_of_sales_2025.csv",
+      "query_tool": "execute_polars_sql",
+      "table_reference": "self",
+      "category": "Cost_Accounting",
+      "description": "Cost of Sales data consolidated from SAP for all company codes and all months of 2025. Contains detailed cost breakdowns for products sold.",
+      "source_system": "SAP ECC via RFC ZSAP_ONESTREAM_SALES_COS_GET",
+      "update_frequency": "Monthly",
+      "data_coverage": "All 12 months of 2025 for company codes 0130, 0141, 0142",
+      "row_count_info": "36 months of data (3 company codes × 12 months) with cost of sales line items",
+      "example_query": "SELECT IM_YEAR, IM_MONTH, COUNT(*) as cost_items FROM self WHERE IM_YEAR = '2025' AND IM_MONTH = '09' GROUP BY IM_YEAR, IM_MONTH",
+      "columns": {
+        "IM_YEAR": {
+          "description": "Fiscal year for cost of sales data",
+          "data_type": "string",
+          "importance": "CRITICAL - Use for filtering by year",
+          "sample_values": [
+            "2025"
+          ]
+        },
+        "IM_MONTH": {
+          "description": "Fiscal period/month (01-12) for cost analysis",
+          "data_type": "string",
+          "importance": "CRITICAL - Use for monthly cost trending",
+          "sample_values": [
+            "01",
+            "02",
+            "03",
+            "04",
+            "05",
+            "06",
+            "07",
+            "08",
+            "09",
+            "10",
+            "11",
+            "12"
+          ]
+        }
+      },
+      "business_rules": [
+        "Contains all 12 months of 2025 cost data",
+        "Three company codes: 0130, 0141, 0142",
+        "Includes both sales and cost of sales components",
+        "Monthly granularity for cost analysis"
+      ],
+      "semantic_examples": {
+        "monthly_costs": {
+          "question": "What were the total costs in September 2025?",
+          "query": "SELECT SUM(cost_amount) as total_cost FROM self WHERE IM_YEAR = '2025' AND IM_MONTH = '09'",
+          "explanation": "Sum costs for specific month"
+        }
+      },
+      "common_queries": [
+        "Monthly cost of sales by product",
+        "Gross margin analysis",
+        "Cost trends over time"
+      ],
+      "related_datasets": [
+        "extract_from_sap_onestream_plbs_get_2025",
+        "extract_from_sap_onestream_copa_data_2025"
+      ]
+    },
+    "extract_from_sap_onestream_cost_of_sales_2026": {
+      "source_type": "file",
+      "filename": "extract_from_sap_onestream_cost_of_sales_2026.csv",
+      "query_tool": "execute_polars_sql",
+      "table_reference": "self",
+      "category": "Cost_Accounting",
+      "description": "Cost of Sales data consolidated from SAP for all company codes and all months of 2026. Contains detailed cost breakdowns for products sold.",
+      "source_system": "SAP ECC via RFC ZSAP_ONESTREAM_SALES_COS_GET",
+      "update_frequency": "Monthly",
+      "data_coverage": "All 12 months of 2026 for company codes 0130, 0141, 0142",
+      "row_count_info": "36 months of data (3 company codes × 12 months) with cost of sales line items",
+      "example_query": "SELECT IM_YEAR, IM_MONTH, COUNT(*) as cost_items FROM self WHERE IM_YEAR = '2026' AND IM_MONTH = '09' GROUP BY IM_YEAR, IM_MONTH",
+      "columns": {
+        "IM_YEAR": {
+          "description": "Fiscal year for cost of sales data",
+          "data_type": "string",
+          "importance": "CRITICAL - Use for filtering by year",
+          "sample_values": [
+            "2026"
+          ]
+        },
+        "IM_MONTH": {
+          "description": "Fiscal period/month (01-12) for cost analysis",
+          "data_type": "string",
+          "importance": "CRITICAL - Use for monthly cost trending",
+          "sample_values": [
+            "01",
+            "02",
+            "03",
+            "04",
+            "05",
+            "06",
+            "07",
+            "08",
+            "09",
+            "10",
+            "11",
+            "12"
+          ]
+        }
+      },
+      "business_rules": [
+        "Contains all 12 months of 2026 cost data",
+        "Three company codes: 0130, 0141, 0142",
+        "Includes both sales and cost of sales components",
+        "Monthly granularity for cost analysis"
+      ],
+      "semantic_examples": {
+        "monthly_costs": {
+          "question": "What were the total costs in September 2026?",
+          "query": "SELECT SUM(cost_amount) as total_cost FROM self WHERE IM_YEAR = '2026' AND IM_MONTH = '09'",
+          "explanation": "Sum costs for specific month"
+        }
+      },
+      "common_queries": [
+        "Monthly cost of sales by product",
+        "Gross margin analysis",
+        "Cost trends over time"
+      ],
+      "related_datasets": [
+        "extract_from_sap_onestream_plbs_get_2026",
+        "extract_from_sap_onestream_copa_data_2026"
+      ]
+    },
+    "extract_from_sap_onestream_tree_ecc_customer_n": {
+      "source_type": "file",
+      "filename": "extract_from_sap_onestream_tree_ecc_customer_n.csv",
+      "query_tool": "execute_polars_sql",
+      "table_reference": "self",
+      "category": "Master_Data",
+      "description": "Customer hierarchy tree structure from SAP. Contains hierarchical relationships of customers for reporting and analysis.",
+      "source_system": "SAP ECC via RFC ZSD_ONESTREM_HIERARCHY_EXTRACT",
+      "update_frequency": "As needed (relatively static)",
+      "data_coverage": "Complete customer hierarchy tree (CUSTOMER N hierarchy)",
+      "row_count_info": "Variable - depends on number of customers and hierarchy levels",
+      "example_query": "SELECT * FROM self WHERE hierarchy_level = 1",
+      "columns": {},
+      "business_rules": [
+        "No monthly dimensions - this is master data",
+        "Represents CUSTOMER N hierarchy structure",
+        "Used for customer grouping and rollup reporting"
+      ],
+      "semantic_examples": {
+        "top_level": {
+          "question": "Show me the top level of the customer hierarchy",
+          "query": "SELECT * FROM self WHERE parent_node IS NULL OR hierarchy_level = 1",
+          "explanation": "Find root nodes of hierarchy"
+        }
+      },
+      "common_queries": [
+        "Customer hierarchy structure",
+        "Parent-child relationships",
+        "Customer grouping for reporting"
+      ],
+      "related_datasets": [
+        "mg4_hierarchy",
+        "region_hierarchy",
+        "basin_hierarchy"
+      ]
+    },
+    "extract_from_sap_onestream_tree_ecc_mg4": {
+      "source_type": "file",
+      "filename": "extract_from_sap_onestream_tree_ecc_mg4.csv",
+      "query_tool": "execute_polars_sql",
+      "table_reference": "self",
+      "category": "Master_Data",
+      "description": "MG4 hierarchy tree structure from SAP. Contains hierarchical organizational structure.",
+      "source_system": "SAP ECC via RFC ZSD_ONESTREM_HIERARCHY_EXTRACT",
+      "update_frequency": "As needed (relatively static)",
+      "data_coverage": "Complete MG4 hierarchy tree",
+      "example_query": "SELECT * FROM self",
+      "columns": {},
+      "business_rules": [
+        "No monthly dimensions - this is master data",
+        "Represents MG4 organizational hierarchy"
+      ],
+      "semantic_examples": {
+        "full_hierarchy": {
+          "question": "Show me the MG4 hierarchy structure",
+          "query": "SELECT * FROM self ORDER BY hierarchy_level, node_id",
+          "explanation": "Display entire hierarchy ordered by level"
+        }
+      },
+      "common_queries": [
+        "Organizational structure",
+        "MG4 rollup reporting"
+      ],
+      "related_datasets": [
+        "customer_hierarchy",
+        "region_hierarchy",
+        "basin_hierarchy"
+      ]
+    },
+    "extract_from_sap_onestream_tree_ecc_region_new": {
+      "source_type": "file",
+      "filename": "extract_from_sap_onestream_tree_ecc_region_new.csv",
+      "query_tool": "execute_polars_sql",
+      "table_reference": "self",
+      "category": "Master_Data",
+      "description": "Region hierarchy tree structure from SAP. Contains geographical region hierarchical relationships.",
+      "source_system": "SAP ECC via RFC ZSD_ONESTREM_HIERARCHY_EXTRACT",
+      "update_frequency": "As needed (relatively static)",
+      "data_coverage": "Complete REGION_NEW hierarchy tree",
+      "example_query": "SELECT * FROM self",
+      "columns": {},
+      "business_rules": [
+        "No monthly dimensions - this is master data",
+        "Represents REGION_NEW geographical hierarchy"
+      ],
+      "semantic_examples": {
+        "regional_structure": {
+          "question": "What is the regional structure?",
+          "query": "SELECT * FROM self ORDER BY hierarchy_level",
+          "explanation": "Show regional hierarchy structure"
+        }
+      },
+      "common_queries": [
+        "Regional reporting structure",
+        "Geographic rollups"
+      ],
+      "related_datasets": [
+        "customer_hierarchy",
+        "mg4_hierarchy",
+        "basin_hierarchy"
+      ]
+    },
+    "extract_from_sap_onestream_tree_ecc_basin_new": {
+      "source_type": "file",
+      "filename": "extract_from_sap_onestream_tree_ecc_basin_new.csv",
+      "query_tool": "execute_polars_sql",
+      "table_reference": "self",
+      "category": "Master_Data",
+      "description": "Basin hierarchy tree structure from SAP. Contains basin-level hierarchical relationships.",
+      "source_system": "SAP ECC via RFC ZSD_ONESTREM_HIERARCHY_EXTRACT",
+      "update_frequency": "As needed (relatively static)",
+      "data_coverage": "Complete BASIN NEW hierarchy tree",
+      "example_query": "SELECT * FROM self",
+      "columns": {},
+      "business_rules": [
+        "No monthly dimensions - this is master data",
+        "Represents BASIN NEW hierarchy structure"
+      ],
+      "semantic_examples": {
+        "basin_structure": {
+          "question": "Show me the basin hierarchy",
+          "query": "SELECT * FROM self ORDER BY hierarchy_level",
+          "explanation": "Display basin organizational structure"
+        }
+      },
+      "common_queries": [
+        "Basin-level reporting",
+        "Basin rollup analysis"
+      ],
+      "related_datasets": [
+        "customer_hierarchy",
+        "mg4_hierarchy",
+        "region_hierarchy"
+      ]
+    },
+    "extract_from_sap_onestream_copa_data_2025": {
+      "source_type": "file",
+      "filename": "extract_from_sap_onestream_copa_data_2025.csv",
+      "query_tool": "execute_polars_sql",
+      "table_reference": "self",
+      "category": "Profitability_Analysis",
+      "description": "SAP CO-PA (Controlling - Profitability Analysis) extract from ZSAP_ONESTREAM_COPA_DATA function for year 2025. Contains line-item profitability data with dimensions and financial measures. Profitability Analysis data consolidated from SAP for all company codes and all months of 2025. Contains detailed profitability metrics by various dimensions. CRITICAL: Filter to VRGAR='A' (primary records only) to avoid duplicate Type F distribution records that artificially inflate volumes by ~49%.",
+      "source_system": "SAP ECC via RFC ZSAP_ONESTREAM_COPA_DATA (function module T_COPA_TAB)",
+      "sap_function_module": "ZSAP_ONESTREAM_COPA_DATA",
+      "sap_output_table": "T_COPA_TAB",
+      "update_frequency": "Monthly per workflow period (IM_PERIOD parameter)",
+      "data_coverage": "All profitability analysis line items for assigned company codes and periods. All 12 months of 2025 for company codes 0130, 0141, 0142",
+      "fiscal_year_coverage": "Fiscal year 2025",
+      "data_grain": "BELNR (COPA document number) - unique within period, transaction-level detail",
+      "row_count_note": "36 months of data (3 company codes × 12 months) with detailed profitability line items",
+      "record_type_distribution": {
+        "A": "Primary COPA records - USE THESE",
+        "B": "Reversals/Credit memos - USE THESE",
+        "C": "Adjustments/Manual entries - USE THESE",
+        "F": "Distribution/Allocation copies (DUPLICATES of Type A) - EXCLUDE THESE"
+      },
+      "critical_data_quality_issues": [
+        "Record Type F contains duplicate copies of Type A records - same sales order appears twice, inflating revenue by ~49%",
+        "VRGAR field MUST be filtered to 'A', 'B', or 'C' only; exclude 'F' to prevent double-counting",
+        "Example: Sales Order 4731260 appears as Type A ($546.05) AND Type F ($1,638.15) - if summed, creates false $2,184 revenue",
+        "All analyses must use WHERE VRGAR IN ('A','B','C') to get accurate numbers",
+        "Monthly snapshots - use PERDE and GJAHR to identify period (import pulls single month per workflow period)"
+      ],
+      "onestream_mapping": {
+        "BUKRS": "Entity (CoCode)",
+        "GJAHR": "Year",
+        "PERDE": "Period",
+        "VRGAR": "Record Type (CRITICAL - filter to A/B/C only)",
+        "MVGR4": "Product (UD1)",
+        "WERKS": "Location (UD2)",
+        "KNDNR": "Customer (UD5)",
+        "PSTLZ_CUST": "Basin/Region Sold-to (UD6/UD7)",
+        "PSTLZ_SHIP_TO": "Basin/Region Ship-to (UD6/UD7)",
+        "BELNR": "COPA Doc Number",
+        "VVQTY": "Sales Quantity",
+        "VVGRS": "Gross Sales",
+        "VVDIS": "Sales Discount",
+        "VVCOS": "Cost Of Sales",
+        "VVADM": "Freight COS (Sales Order)",
+        "VVDEP": "Freight COS",
+        "VVFIP": "Prepaid Freight",
+        "VVAMR": "Freight Revenue",
+        "VVFTX": "Prepaid Freight COS",
+        "VVCCS": "Freight Revenue (Sales Order)",
+        "VVMIN": "Surcharge",
+        "VVSOQ": "Sales Order Quantity",
+        "KAUFN": "Sales Order Number",
+        "KDPOS": "Sales Order Item",
+        "MATKL": "Material Group",
+        "KTGRD": "Account Assignment Group",
+        "VVSOQ_ME": "Base Unit of Measure",
+        "RBELN": "COPA Reference Doc",
+        "RPOSN": "COPA Reference Doc Item",
+        "COUNTRY": "Country (Land1)",
+        "FRWAE": "Target Currency for conversion",
+        "KURSF": "Exchange rate for currency conversion"
+      },
+      "columns": {
+        "GJAHR": {
+          "description": "Fiscal year for profitability data",
+          "data_type": "string",
+          "importance": "CRITICAL - Use for filtering by year",
+          "sample_values": [
+            "2025"
+          ]
+        },
+        "PERDE": {
+          "description": "Fiscal period/month (01-12) for profitability analysis",
+          "data_type": "string",
+          "importance": "CRITICAL - Use for monthly profitability analysis",
+          "sample_values": [
+            "01",
+            "02",
+            "03",
+            "04",
+            "05",
+            "06",
+            "07",
+            "08",
+            "09",
+            "10",
+            "11",
+            "12"
+          ]
+        }
+      },
+      "columns_to_use": [
+        "BUKRS",
+        "GJAHR",
+        "PERDE",
+        "VRGAR",
+        "MVGR4",
+        "WERKS",
+        "KNDNR",
+        "PSTLZ_CUST",
+        "PSTLZ_SHIP_TO",
+        "BELNR",
+        "VVQTY",
+        "VVGRS",
+        "VVDIS",
+        "VVCOS",
+        "VVADM",
+        "VVDEP",
+        "VVFIP",
+        "VVAMR",
+        "VVFTX",
+        "VVCCS",
+        "VVMIN",
+        "VVSOQ",
+        "KAUFN",
+        "KDPOS",
+        "MATKL",
+        "KTGRD",
+        "VVSOQ_ME",
+        "RBELN",
+        "RPOSN",
+        "COUNTRY",
+        "FRWAE",
+        "KURSF"
+      ],
+      "columns_to_ignore": [
+        "KSTAR",
+        "ABRVW",
+        "ALTPERIO",
+        "ARTNR",
+        "AUART",
+        "AUGRU",
+        "BUDAT",
+        "BZIRK",
+        "COPA_AWORG",
+        "COPA_AWSYS",
+        "COPA_AWTYP",
+        "COPA_BWZPT",
+        "FADAT",
+        "FKART",
+        "GEBIE",
+        "GSBER",
+        "HRKFT",
+        "HZDAT",
+        "IM_MONTH",
+        "IM_YEAR",
+        "KONZS",
+        "KONDM",
+        "KOKRS",
+        "KSTRG",
+        "KUNWE",
+        "KURSBK",
+        "KURSKZ",
+        "KVGR1",
+        "KVGR2",
+        "MANDT",
+        "MATWA",
+        "MVGR1",
+        "MVGR2",
+        "PALEDGER",
+        "PAOBJNR",
+        "PAPAOBJNR",
+        "PAPASUBNR",
+        "PASUBNR",
+        "PERIO",
+        "PLIKZ",
+        "PMREP",
+        "POSNR",
+        "PPRCTR",
+        "PRCTR",
+        "PRODH",
+        "PRZNR",
+        "PSPNR",
+        "PSTYV",
+        "REC_WAERS",
+        "RKAUFNR",
+        "RKESTATU",
+        "RPOSN",
+        "SKOST",
+        "SORHIST",
+        "SPART",
+        "STO_BELNR",
+        "STO_POSNR",
+        "TIMESTMP",
+        "USNAM",
+        "VDATU",
+        "VERSI",
+        "VKBUR",
+        "VKGRP",
+        "VKORG",
+        "VRGAR",
+        "VTWEG",
+        "VVADM",
+        "VVAMR",
+        "VVCCS",
+        "VVCOM",
+        "VVCOS",
+        "VVDEP",
+        "VVDIS",
+        "VVFII",
+        "VVFIP",
+        "VVFRV",
+        "VVFTX",
+        "VVGRS",
+        "VVINE",
+        "VVLGI",
+        "VVMAX",
+        "VVMIN",
+        "VVOEX",
+        "VVOIN",
+        "VVOVM",
+        "VVPPC",
+        "VVPPV",
+        "VVQTY",
+        "VVQTY_ME",
+        "VVREB",
+        "VVRIL",
+        "VVSLM",
+        "VVSOQ",
+        "VVSOQ_ME",
+        "VVSRP",
+        "VVSTX",
+        "VVVAR",
+        "WADAT",
+        "WWFAM",
+        "WWFMD",
+        "WWPRD",
+        "WWPRL",
+        "WWSTG",
+        "ZTERM"
+      ],
+      "business_rules": [
+        "CRITICAL: Always filter WHERE VRGAR IN ('A','B','C') to exclude duplicate Type F records",
+        "VRGAR='A': Primary sales records - main transaction source",
+        "VRGAR='B': Reversals and credit memos - include in analysis",
+        "VRGAR='C': Manual adjustments - include in analysis",
+        "VRGAR='F': Distribution/allocation duplicates - EXCLUDE to prevent double-counting",
+        "Monthly snapshots - use PERDE and GJAHR to identify period (import pulls single month per workflow period)",
+        "Grain: BELNR (COPA document number) is unique within period",
+        "Revenue = VVGRS (gross) minus VVDIS (discount) minus VVCOS (cost of sales)",
+        "Gross Margin = (VVGRS + VVDIS - VVCOS) / VVGRS = Profitability %",
+        "VVQTY field often contains 0 - represents summarized/header-level records, not line-item quantities",
+        "VVSOQ (Sales Order Quantity) is the reliable quantity field when VVQTY is zero",
+        "Missing PRCTR (profit center) on 100% of records - use alternative dimensions (MVGR4, WERKS, KNDNR) for analysis",
+        "Contains all 12 months of 2025 CO-PA data",
+        "Covers company codes 0130, 0141, 0142",
+        "Includes detailed profitability dimensions (customer, product, region, etc.)"
+      ],
+      "consolidated_sales_calculation": {
+        "description": "Calculate consolidated sales in USD across all company codes",
+        "base_filters": [
+          "WHERE VRGAR IN ('A','B','C')"
+        ],
+        "company_logic": {
+          "company_0130": {
+            "description": "USD company - use amounts directly",
+            "calculation": {
+              "gross_revenue": "SUM(VVGRS)",
+              "discounts": "SUM(VVDIS)",
+              "cost_of_sales": "SUM(VVCOS)",
+              "gross_margin": "SUM(VVGRS + VVDIS - VVCOS)"
+            },
+            "notes": "No conversion needed - REC_WAERS='USD'"
+          },
+          "other_companies_0294_0340_0659": {
+            "description": "Non-USD companies - convert to USD using KURSF",
+            "conditions": [
+              "FRWAE='USD' (indicates USD target conversion)",
+              "KURSF > 0 (exchange rate is valid)"
+            ],
+            "calculation": {
+              "gross_revenue": "SUM(VVGRS / KURSF)",
+              "discounts": "SUM(VVDIS / KURSF)",
+              "cost_of_sales": "SUM(VVCOS / KURSF)",
+              "gross_margin": "SUM((VVGRS + VVDIS - VVCOS) / KURSF)"
+            },
+            "notes": "Divide native currency amounts by KURSF exchange rate to convert to USD"
+          }
+        },
+        "consolidated_query_pattern": {
+          "description": "SQL pattern for calculating consolidated USD amounts",
+          "structure": "SELECT BUKRS, ROUND(SUM(CASE WHEN BUKRS=130 THEN VVGRS WHEN FRWAE='USD' AND KURSF > 0 THEN VVGRS / KURSF ELSE 0 END), 2) as Gross_Revenue_USD FROM self WHERE VRGAR IN ('A','B','C') GROUP BY BUKRS",
+          "key_elements": {
+            "case_statement": "CASE WHEN BUKRS=130 THEN use_directly WHEN other_companies THEN divide_by_KURSF",
+            "condition_check": "FRWAE='USD' AND KURSF > 0 prevents errors",
+            "grouping": "GROUP BY BUKRS, REC_WAERS for by-company breakdown"
+          }
+        },
+        "margin_percentage_calculation": {
+          "formula": "Gross_Margin_USD / Gross_Revenue_USD * 100",
+          "applies_to": "All company codes after USD conversion"
+        }
+      },
+      "common_queries": [
+        "Monthly revenue by product and location",
+        "Monthly profitability by customer/product",
+        "Quarterly revenue analysis",
+        "Customer profitability analysis",
+        "Geographic/basin performance",
+        "Cost of sales and gross margin analysis",
+        "Year-to-date trending",
+        "Discount rate analysis by customer/product",
+        "Freight and surcharge analysis",
+        "Contribution margin trends"
+      ],
+      "related_datasets": [
+        "plbs_consolidated - GL summary data (complements COPA detail)",
+        "costofsales_consolidated - Cost of sales analysis",
+        "mg4_hierarchy - Product hierarchy (MVGR4 rollup)",
+        "region_hierarchy - Geographic hierarchy (PSTLZ codes)",
+        "customer_hierarchy - Customer master data",
+        "material_group_hierarchy - Material group master data"
+      ],
+      "performance_considerations": [
+        "121K+ records with 30 active columns - manageable for standard SQL analysis",
+        "Filter to Type A (VRGAR='A') early in queries to reduce processing volume by ~50%",
+        "Consider aggregating by PERDE + MVGR4 + WERKS for dimensional analysis to reduce cardinality",
+        "BELNR uniqueness per period - safe for distinct count operations",
+        "Missing customer (KNDNR IS NULL) on 8.7% of records - likely internal allocations, safe to filter"
+      ],
+      "sql_filtering_best_practices": [
+        "ALWAYS include: WHERE VRGAR IN ('A','B','C') - excludes duplicate Type F records",
+        "ALWAYS GROUP BY: PERDE (period) when doing monthly analysis",
+        "ALWAYS use BELNR for document-level deduplication",
+        "FILTER EARLY: Apply VRGAR and PERDE filters before aggregation for performance",
+        "NULL HANDLING: KNDNR is NULL on internal/allocation records - decide if including based on analysis intent",
+        "QUANTITY FIELD: Use VVSOQ (Sales Order Quantity) instead of VVQTY when analyzing volumes (VVQTY often 0)",
+        "MARGIN CALCULATION: Always calculate as (VVGRS + VVDIS - VVCOS) / VVGRS for percentage"
+      ]
+    },
+    "extract_from_sap_onestream_copa_data_2026": {
+      "source_type": "file",
+      "filename": "extract_from_sap_onestream_copa_data_2026.csv",
+      "query_tool": "execute_polars_sql",
+      "table_reference": "self",
+      "category": "Profitability_Analysis",
+      "description": "SAP CO-PA (Controlling - Profitability Analysis) extract from ZSAP_ONESTREAM_COPA_DATA function for year 2026. Contains line-item profitability data with dimensions and financial measures. Profitability Analysis data consolidated from SAP for all company codes and all months of 2026. Contains detailed profitability metrics by various dimensions. CRITICAL: Filter to VRGAR='A' (primary records only) to avoid duplicate Type F distribution records that artificially inflate volumes by ~49%.",
+      "source_system": "SAP ECC via RFC ZSAP_ONESTREAM_COPA_DATA (function module T_COPA_TAB)",
+      "sap_function_module": "ZSAP_ONESTREAM_COPA_DATA",
+      "sap_output_table": "T_COPA_TAB",
+      "update_frequency": "Monthly per workflow period (IM_PERIOD parameter)",
+      "data_coverage": "All profitability analysis line items for assigned company codes and periods. All 12 months of 2026 for company codes 0130, 0141, 0142",
+      "fiscal_year_coverage": "Fiscal year 2026",
+      "data_grain": "BELNR (COPA document number) - unique within period, transaction-level detail",
+      "row_count_note": "36 months of data (3 company codes × 12 months) with detailed profitability line items",
+      "record_type_distribution": {
+        "A": "Primary COPA records - USE THESE",
+        "B": "Reversals/Credit memos - USE THESE",
+        "C": "Adjustments/Manual entries - USE THESE",
+        "F": "Distribution/Allocation copies (DUPLICATES of Type A) - EXCLUDE THESE"
+      },
+      "critical_data_quality_issues": [
+        "Record Type F contains duplicate copies of Type A records - same sales order appears twice, inflating revenue by ~49%",
+        "VRGAR field MUST be filtered to 'A', 'B', or 'C' only; exclude 'F' to prevent double-counting",
+        "Example: Sales Order 4731260 appears as Type A ($546.05) AND Type F ($1,638.15) - if summed, creates false $2,184 revenue",
+        "All analyses must use WHERE VRGAR IN ('A','B','C') to get accurate numbers",
+        "Monthly snapshots - use PERDE and GJAHR to identify period (import pulls single month per workflow period)"
+      ],
+      "onestream_mapping": {
+        "BUKRS": "Entity (CoCode)",
+        "GJAHR": "Year",
+        "PERDE": "Period",
+        "VRGAR": "Record Type (CRITICAL - filter to A/B/C only)",
+        "MVGR4": "Product (UD1)",
+        "WERKS": "Location (UD2)",
+        "KNDNR": "Customer (UD5)",
+        "PSTLZ_CUST": "Basin/Region Sold-to (UD6/UD7)",
+        "PSTLZ_SHIP_TO": "Basin/Region Ship-to (UD6/UD7)",
+        "BELNR": "COPA Doc Number",
+        "VVQTY": "Sales Quantity",
+        "VVGRS": "Gross Sales",
+        "VVDIS": "Sales Discount",
+        "VVCOS": "Cost Of Sales",
+        "VVADM": "Freight COS (Sales Order)",
+        "VVDEP": "Freight COS",
+        "VVFIP": "Prepaid Freight",
+        "VVAMR": "Freight Revenue",
+        "VVFTX": "Prepaid Freight COS",
+        "VVCCS": "Freight Revenue (Sales Order)",
+        "VVMIN": "Surcharge",
+        "VVSOQ": "Sales Order Quantity",
+        "KAUFN": "Sales Order Number",
+        "KDPOS": "Sales Order Item",
+        "MATKL": "Material Group",
+        "KTGRD": "Account Assignment Group",
+        "VVSOQ_ME": "Base Unit of Measure",
+        "RBELN": "COPA Reference Doc",
+        "RPOSN": "COPA Reference Doc Item",
+        "COUNTRY": "Country (Land1)",
+        "FRWAE": "Target Currency for conversion",
+        "KURSF": "Exchange rate for currency conversion"
+      },
+      "columns": {
+        "GJAHR": {
+          "description": "Fiscal year for profitability data",
+          "data_type": "string",
+          "importance": "CRITICAL - Use for filtering by year",
+          "sample_values": [
+            "2026"
+          ]
+        },
+        "PERDE": {
+          "description": "Fiscal period/month (01-12) for profitability analysis",
+          "data_type": "string",
+          "importance": "CRITICAL - Use for monthly profitability analysis",
+          "sample_values": [
+            "01",
+            "02",
+            "03",
+            "04",
+            "05",
+            "06",
+            "07",
+            "08",
+            "09",
+            "10",
+            "11",
+            "12"
+          ]
+        }
+      },
+      "columns_to_use": [
+        "BUKRS",
+        "GJAHR",
+        "PERDE",
+        "VRGAR",
+        "MVGR4",
+        "WERKS",
+        "KNDNR",
+        "PSTLZ_CUST",
+        "PSTLZ_SHIP_TO",
+        "BELNR",
+        "VVQTY",
+        "VVGRS",
+        "VVDIS",
+        "VVCOS",
+        "VVADM",
+        "VVDEP",
+        "VVFIP",
+        "VVAMR",
+        "VVFTX",
+        "VVCCS",
+        "VVMIN",
+        "VVSOQ",
+        "KAUFN",
+        "KDPOS",
+        "MATKL",
+        "KTGRD",
+        "VVSOQ_ME",
+        "RBELN",
+        "RPOSN",
+        "COUNTRY",
+        "FRWAE",
+        "KURSF"
+      ],
+      "columns_to_ignore": [
+        "KSTAR",
+        "ABRVW",
+        "ALTPERIO",
+        "ARTNR",
+        "AUART",
+        "AUGRU",
+        "BUDAT",
+        "BZIRK",
+        "COPA_AWORG",
+        "COPA_AWSYS",
+        "COPA_AWTYP",
+        "COPA_BWZPT",
+        "FADAT",
+        "FKART",
+        "GEBIE",
+        "GSBER",
+        "HRKFT",
+        "HZDAT",
+        "IM_MONTH",
+        "IM_YEAR",
+        "KONZS",
+        "KONDM",
+        "KOKRS",
+        "KSTRG",
+        "KUNWE",
+        "KURSBK",
+        "KURSKZ",
+        "KVGR1",
+        "KVGR2",
+        "MANDT",
+        "MATWA",
+        "MVGR1",
+        "MVGR2",
+        "PALEDGER",
+        "PAOBJNR",
+        "PAPAOBJNR",
+        "PAPASUBNR",
+        "PASUBNR",
+        "PERIO",
+        "PLIKZ",
+        "PMREP",
+        "POSNR",
+        "PPRCTR",
+        "PRCTR",
+        "PRODH",
+        "PRZNR",
+        "PSPNR",
+        "PSTYV",
+        "REC_WAERS",
+        "RKAUFNR",
+        "RKESTATU",
+        "RPOSN",
+        "SKOST",
+        "SORHIST",
+        "SPART",
+        "STO_BELNR",
+        "STO_POSNR",
+        "TIMESTMP",
+        "USNAM",
+        "VDATU",
+        "VERSI",
+        "VKBUR",
+        "VKGRP",
+        "VKORG",
+        "VRGAR",
+        "VTWEG",
+        "VVADM",
+        "VVAMR",
+        "VVCCS",
+        "VVCOM",
+        "VVCOS",
+        "VVDEP",
+        "VVDIS",
+        "VVFII",
+        "VVFIP",
+        "VVFRV",
+        "VVFTX",
+        "VVGRS",
+        "VVINE",
+        "VVLGI",
+        "VVMAX",
+        "VVMIN",
+        "VVOEX",
+        "VVOIN",
+        "VVOVM",
+        "VVPPC",
+        "VVPPV",
+        "VVQTY",
+        "VVQTY_ME",
+        "VVREB",
+        "VVRIL",
+        "VVSLM",
+        "VVSOQ",
+        "VVSOQ_ME",
+        "VVSRP",
+        "VVSTX",
+        "VVVAR",
+        "WADAT",
+        "WWFAM",
+        "WWFMD",
+        "WWPRD",
+        "WWPRL",
+        "WWSTG",
+        "ZTERM"
+      ],
+      "business_rules": [
+        "CRITICAL: Always filter WHERE VRGAR IN ('A','B','C') to exclude duplicate Type F records",
+        "VRGAR='A': Primary sales records - main transaction source",
+        "VRGAR='B': Reversals and credit memos - include in analysis",
+        "VRGAR='C': Manual adjustments - include in analysis",
+        "VRGAR='F': Distribution/allocation duplicates - EXCLUDE to prevent double-counting",
+        "Monthly snapshots - use PERDE and GJAHR to identify period (import pulls single month per workflow period)",
+        "Grain: BELNR (COPA document number) is unique within period",
+        "Revenue = VVGRS (gross) minus VVDIS (discount) minus VVCOS (cost of sales)",
+        "Gross Margin = (VVGRS + VVDIS - VVCOS) / VVGRS = Profitability %",
+        "VVQTY field often contains 0 - represents summarized/header-level records, not line-item quantities",
+        "VVSOQ (Sales Order Quantity) is the reliable quantity field when VVQTY is zero",
+        "Missing PRCTR (profit center) on 100% of records - use alternative dimensions (MVGR4, WERKS, KNDNR) for analysis",
+        "Contains all 12 months of 2026 CO-PA data",
+        "Covers company codes 0130, 0141, 0142",
+        "Includes detailed profitability dimensions (customer, product, region, etc.)"
+      ],
+      "consolidated_sales_calculation": {
+        "description": "Calculate consolidated sales in USD across all company codes",
+        "base_filters": [
+          "WHERE VRGAR IN ('A','B','C')"
+        ],
+        "company_logic": {
+          "company_0130": {
+            "description": "USD company - use amounts directly",
+            "calculation": {
+              "gross_revenue": "SUM(VVGRS)",
+              "discounts": "SUM(VVDIS)",
+              "cost_of_sales": "SUM(VVCOS)",
+              "gross_margin": "SUM(VVGRS + VVDIS - VVCOS)"
+            },
+            "notes": "No conversion needed - REC_WAERS='USD'"
+          },
+          "other_companies_0294_0340_0659": {
+            "description": "Non-USD companies - convert to USD using KURSF",
+            "conditions": [
+              "FRWAE='USD' (indicates USD target conversion)",
+              "KURSF > 0 (exchange rate is valid)"
+            ],
+            "calculation": {
+              "gross_revenue": "SUM(VVGRS / KURSF)",
+              "discounts": "SUM(VVDIS / KURSF)",
+              "cost_of_sales": "SUM(VVCOS / KURSF)",
+              "gross_margin": "SUM((VVGRS + VVDIS - VVCOS) / KURSF)"
+            },
+            "notes": "Divide native currency amounts by KURSF exchange rate to convert to USD"
+          }
+        },
+        "consolidated_query_pattern": {
+          "description": "SQL pattern for calculating consolidated USD amounts",
+          "structure": "SELECT BUKRS, ROUND(SUM(CASE WHEN BUKRS=130 THEN VVGRS WHEN FRWAE='USD' AND KURSF > 0 THEN VVGRS / KURSF ELSE 0 END), 2) as Gross_Revenue_USD FROM self WHERE VRGAR IN ('A','B','C') GROUP BY BUKRS",
+          "key_elements": {
+            "case_statement": "CASE WHEN BUKRS=130 THEN use_directly WHEN other_companies THEN divide_by_KURSF",
+            "condition_check": "FRWAE='USD' AND KURSF > 0 prevents errors",
+            "grouping": "GROUP BY BUKRS, REC_WAERS for by-company breakdown"
+          }
+        },
+        "margin_percentage_calculation": {
+          "formula": "Gross_Margin_USD / Gross_Revenue_USD * 100",
+          "applies_to": "All company codes after USD conversion"
+        }
+      },
+      "common_queries": [
+        "Monthly revenue by product and location",
+        "Monthly profitability by customer/product",
+        "Quarterly revenue analysis",
+        "Customer profitability analysis",
+        "Geographic/basin performance",
+        "Cost of sales and gross margin analysis",
+        "Year-to-date trending",
+        "Discount rate analysis by customer/product",
+        "Freight and surcharge analysis",
+        "Contribution margin trends"
+      ],
+      "related_datasets": [
+        "plbs_consolidated - GL summary data (complements COPA detail)",
+        "costofsales_consolidated - Cost of sales analysis",
+        "mg4_hierarchy - Product hierarchy (MVGR4 rollup)",
+        "region_hierarchy - Geographic hierarchy (PSTLZ codes)",
+        "customer_hierarchy - Customer master data",
+        "material_group_hierarchy - Material group master data"
+      ],
+      "performance_considerations": [
+        "121K+ records with 30 active columns - manageable for standard SQL analysis",
+        "Filter to Type A (VRGAR='A') early in queries to reduce processing volume by ~50%",
+        "Consider aggregating by PERDE + MVGR4 + WERKS for dimensional analysis to reduce cardinality",
+        "BELNR uniqueness per period - safe for distinct count operations",
+        "Missing customer (KNDNR IS NULL) on 8.7% of records - likely internal allocations, safe to filter"
+      ],
+      "sql_filtering_best_practices": [
+        "ALWAYS include: WHERE VRGAR IN ('A','B','C') - excludes duplicate Type F records",
+        "ALWAYS GROUP BY: PERDE (period) when doing monthly analysis",
+        "ALWAYS use BELNR for document-level deduplication",
+        "FILTER EARLY: Apply VRGAR and PERDE filters before aggregation for performance",
+        "NULL HANDLING: KNDNR is NULL on internal/allocation records - decide if including based on analysis intent",
+        "QUANTITY FIELD: Use VVSOQ (Sales Order Quantity) instead of VVQTY when analyzing volumes (VVQTY often 0)",
+        "MARGIN CALCULATION: Always calculate as (VVGRS + VVDIS - VVCOS) / VVGRS for percentage"
+      ]
+    },
+    "inventory_history": {
+      "source_type": "file",
+      "filename": "sap_inventory_data_history.csv",
+      "query_tool": "execute_polars_sql",
+      "table_reference": "self",
+      "category": "Inventory_Management",
+      "description": "Historical inventory data from SAP containing older months of inventory positions, movements, and valuations.",
+      "source_system": "SAP ECC",
+      "update_frequency": "Historical data (static)",
+      "data_coverage": "Historical months (older than recent extract)",
+      "example_query": "SELECT COUNT(*) as record_count FROM self",
+      "columns": {},
+      "business_rules": [
+        "Contains historical inventory snapshots",
+        "Use in combination with sap_inventory_data for complete view",
+        "May contain monthly or daily snapshots depending on source"
+      ],
+      "semantic_examples": {
+        "historical_inventory": {
+          "question": "Show me historical inventory records",
+          "query": "SELECT * FROM self LIMIT 100",
+          "explanation": "Display sample of historical inventory data"
+        }
+      },
+      "common_queries": [
+        "Historical inventory positions",
+        "Long-term inventory trends",
+        "Historical valuation analysis"
+      ],
+      "related_datasets": [
+        "inventory_recent"
+      ]
+    },
+    "inventory_recent": {
+      "source_type": "file",
+      "filename": "sap_inventory_data.csv",
+      "query_tool": "execute_polars_sql",
+      "table_reference": "self",
+      "category": "Inventory_Management",
+      "description": "Recent inventory data from SAP containing current and recent months of inventory positions, movements, and valuations.",
+      "source_system": "SAP ECC",
+      "update_frequency": "Regular updates (recent data)",
+      "data_coverage": "Recent months (current period)",
+      "example_query": "SELECT COUNT(*) as record_count FROM self",
+      "columns": {},
+      "business_rules": [
+        "Contains most recent inventory snapshots",
+        "Use in combination with sap_inventory_data_history for complete view",
+        "May contain monthly or daily snapshots depending on source"
+      ],
+      "semantic_examples": {
+        "current_inventory": {
+          "question": "What is the current inventory position?",
+          "query": "SELECT * FROM self ORDER BY snapshot_date DESC LIMIT 100",
+          "explanation": "Show most recent inventory records"
+        }
+      },
+      "common_queries": [
+        "Current inventory positions",
+        "Recent inventory movements",
+        "Current valuation"
+      ],
+      "related_datasets": [
+        "inventory_history"
+      ]
+    },
+    "mcp_ukg_production_hours": {
+      "source_type": "database",
+      "database_schema": "mcp",
+      "database_table": "fin_ukg_production_hours",
+      "query_tool": "execute_database_query",
+      "table_reference": "mcp.fin_ukg_production_hours",
+      "category": "Production_Manufacturing",
+      "description": "Production labor tracking data showing actual hours worked by employees on SAP production orders. Contains time allocations from UKG system that are sent to SAP for production costing and labor tracking.",
+      "source_system": "UKG Time & Attendance → SAP ECC (Production Environment)",
+      "update_frequency": "Real-time/Daily as transactions are processed",
+      "data_coverage": "All production labor transactions from UKG sent to SAP production environment",
+      "example_query": "SELECT [Person Number], [orderNumber], SUM([allocatedSeconds])/3600.0 as total_hours FROM mcp.fin_ukg_production_hours WHERE applyDate >= DATEADD(day, -7, GETDATE()) GROUP BY [Person Number], [orderNumber]",
+      "columns": {
+        "Person Number": {
+          "description": "Employee identifier/person number. Use to join with employee master data.",
+          "data_type": "string",
+          "importance": "CRITICAL - Primary key for identifying employee",
+          "usage_note": "May correspond to UKG Employee ID or ADP Associate_ID depending on data mapping"
+        },
+        "orderNumber": {
+          "description": "SAP production order number that the employee worked on. Links to SAP production order master data.",
+          "data_type": "string",
+          "importance": "CRITICAL - Links labor to specific production orders",
+          "usage_note": "Use for production order costing and labor allocation analysis"
+        },
+        "allocatedSeconds": {
+          "description": "CRITICAL - Actual hours worked represented in SECONDS. This is the core labor hours field. Divide by 3600 to get hours.",
+          "data_type": "numeric/integer",
+          "importance": "CRITICAL - Primary measure of labor time",
+          "usage_note": "Always divide by 3600.0 to convert to hours. Formula: allocatedSeconds/3600.0 = hours",
+          "calculation": "To get hours: SELECT allocatedSeconds/3600.0 as hours"
+        },
+        "applyDate": {
+          "description": "Date when the labor should be applied/posted to the production order. Used for period allocation.",
+          "data_type": "date",
+          "importance": "CRITICAL - Use for filtering by time period",
+          "filtering_guidance": "Filter by this date for time-based analysis of production labor"
+        },
+        "AL1NAME": {
+          "description": "Labor allocation level 1 name - first level of labor categorization/hierarchy",
+          "data_type": "string",
+          "importance": "Useful for labor categorization and reporting"
+        },
+        "AL2NAME": {
+          "description": "Labor allocation level 2 name - second level of labor categorization/hierarchy",
+          "data_type": "string",
+          "importance": "Useful for labor categorization and reporting"
+        },
+        "AL3NAME": {
+          "description": "Labor allocation level 3 name - third level of labor categorization/hierarchy",
+          "data_type": "string",
+          "importance": "Useful for labor categorization and reporting"
+        },
+        "AL4NAME": {
+          "description": "Labor allocation level 4 name - fourth level of labor categorization/hierarchy",
+          "data_type": "string",
+          "importance": "Useful for labor categorization and reporting"
+        },
+        "roundedStartDateTime": {
+          "description": "Rounded start date/time of the work period",
+          "data_type": "datetime",
+          "importance": "Useful for shift timing analysis"
+        },
+        "roundedEndDateTime": {
+          "description": "Rounded end date/time of the work period",
+          "data_type": "datetime",
+          "importance": "Useful for shift timing analysis"
+        },
+        "Transaction Type": {
+          "description": "Type of transaction (e.g., production confirmation, rework, etc.)",
+          "data_type": "string",
+          "importance": "Useful for filtering by transaction category"
+        },
+        "Completed Quantity": {
+          "description": "Quantity completed in this transaction",
+          "data_type": "numeric",
+          "importance": "Important for productivity analysis (units per hour)"
+        },
+        "Rework Quantity": {
+          "description": "Quantity requiring rework",
+          "data_type": "numeric",
+          "importance": "Important for quality analysis"
+        },
+        "Scrapped Quantity": {
+          "description": "Quantity scrapped/rejected",
+          "data_type": "numeric",
+          "importance": "Important for quality and waste analysis"
+        },
+        "approvedByManager": {
+          "description": "Flag indicating if transaction was approved by manager",
+          "data_type": "boolean/bit",
+          "importance": "Important for filtering approved labor transactions"
+        },
+        "approvedByEmployee": {
+          "description": "Flag indicating if transaction was approved by employee",
+          "data_type": "boolean/bit",
+          "importance": "Important for filtering approved labor transactions"
+        },
+        "Sent_to_SAP": {
+          "description": "Flag indicating if transaction has been sent to SAP",
+          "data_type": "boolean/bit",
+          "importance": "Important for tracking integration status",
+          "filtering_guidance": "Filter Sent_to_SAP = 1 for posted transactions"
+        },
+        "orphan": {
+          "description": "Flag indicating if this is an orphaned transaction (no matching production order)",
+          "data_type": "boolean/bit",
+          "importance": "Important for data quality checks"
+        }
+      },
+      "business_rules": [
+        "CRITICAL: allocatedSeconds is in SECONDS not hours - always divide by 3600 to get hours",
+        "Data is from production environment only (Environment = 'PROD')",
+        "Links UKG time tracking to SAP production orders",
+        "Multiple rows per employee per day possible (different production orders)",
+        "Labor allocations are hierarchical (AL1NAME → AL2NAME → AL3NAME → AL4NAME)",
+        "Completed, Rework, and Scrapped quantities track production output and quality",
+        "Approval flags indicate workflow status"
+      ],
+      "semantic_examples": {
+        "employee_hours_by_order": {
+          "question": "How many hours did each employee work on production orders last week?",
+          "query": "SELECT [Person Number], [orderNumber], SUM([allocatedSeconds])/3600.0 as total_hours FROM mcp.fin_ukg_production_hours WHERE applyDate >= DATEADD(day, -7, GETDATE()) GROUP BY [Person Number], [orderNumber] ORDER BY total_hours DESC",
+          "explanation": "Convert seconds to hours and aggregate by employee and production order"
+        },
+        "production_order_labor": {
+          "question": "What is the total labor cost for production order 12345?",
+          "query": "SELECT [orderNumber], COUNT(DISTINCT [Person Number]) as employee_count, SUM([allocatedSeconds])/3600.0 as total_hours, SUM([Completed Quantity]) as completed, SUM([Scrapped Quantity]) as scrapped FROM mcp.fin_ukg_production_hours WHERE [orderNumber] = '12345' GROUP BY [orderNumber]",
+          "explanation": "Aggregate labor hours and quantities for specific production order"
+        },
+        "productivity_analysis": {
+          "question": "What is the productivity rate (units per hour) by employee?",
+          "query": "SELECT [Person Number], SUM([Completed Quantity]) as units_completed, SUM([allocatedSeconds])/3600.0 as hours_worked, CASE WHEN SUM([allocatedSeconds]) > 0 THEN SUM([Completed Quantity]) / (SUM([allocatedSeconds])/3600.0) ELSE 0 END as units_per_hour FROM mcp.fin_ukg_production_hours WHERE applyDate >= DATEADD(month, -1, GETDATE()) GROUP BY [Person Number] ORDER BY units_per_hour DESC",
+          "explanation": "Calculate productivity metrics with hours conversion"
+        },
+        "daily_labor_summary": {
+          "question": "Show me daily labor hours by labor allocation for this month",
+          "query": "SELECT applyDate, AL1NAME, AL2NAME, SUM([allocatedSeconds])/3600.0 as total_hours FROM mcp.fin_ukg_production_hours WHERE applyDate >= DATEADD(month, DATEDIFF(month, 0, GETDATE()), 0) GROUP BY applyDate, AL1NAME, AL2NAME ORDER BY applyDate, AL1NAME",
+          "explanation": "Daily labor trending by allocation hierarchy"
+        },
+        "quality_analysis": {
+          "question": "What is the scrap rate by production order?",
+          "query": "SELECT [orderNumber], SUM([Completed Quantity]) as completed, SUM([Scrapped Quantity]) as scrapped, CASE WHEN SUM([Completed Quantity]) + SUM([Scrapped Quantity]) > 0 THEN (SUM([Scrapped Quantity]) * 100.0) / (SUM([Completed Quantity]) + SUM([Scrapped Quantity])) ELSE 0 END as scrap_percentage FROM mcp.fin_ukg_production_hours WHERE applyDate >= DATEADD(month, -1, GETDATE()) GROUP BY [orderNumber] HAVING SUM([Completed Quantity]) + SUM([Scrapped Quantity]) > 0 ORDER BY scrap_percentage DESC",
+          "explanation": "Calculate scrap rates for quality analysis"
+        }
+      },
+      "common_queries": [
+        "Production labor hours by employee and order",
+        "Labor cost allocation by production order",
+        "Productivity analysis (units per hour)",
+        "Daily/weekly/monthly labor trending",
+        "Quality metrics (scrap and rework rates)",
+        "Labor allocation by hierarchy (AL1-AL4)",
+        "Unapproved or orphaned transactions for data quality",
+        "Integration status tracking (Sent_to_SAP flag)"
+      ],
+      "related_datasets": [
+        "copa_consolidated",
+        "costofsales_consolidated"
+      ]
+    },
+    "mcp_fin_ar_customer": {
+      "source_type": "database",
+      "database_schema": "mcp",
+      "database_table": "fin_ar_customer",
+      "query_tool": "execute_database_query",
+      "table_reference": "mcp.fin_ar_customer",
+      "category": "Accounts_Receivable",
+      "description": "Monthly snapshot of customer AR summary data from SAP with pre-calculated aging buckets. Shows outstanding balances by aging category for all company codes. This is a point-in-time snapshot view aggregated at CompanyCode + CustomerNumber + Currency grain.",
+      "source_system": "SAP ECC via GetPaid (ABAP program extract)",
+      "update_frequency": "Monthly snapshot",
+      "data_coverage": "All customers with AR activity across all company codes",
+      "grain": "CompanyCode + CustomerNumber + Currency (unique combination)",
+      "snapshot_info": {
+        "snapshot_fields": [
+          "SnapshotYear",
+          "SnapshotMonth",
+          "SnapshotDate"
+        ],
+        "usage_note": "Always consider snapshot date when analyzing trends. Current snapshot represents a point-in-time view. Use SnapshotYear and SnapshotMonth to identify which period's data you're analyzing."
+      },
+      "reconciliation_notes": [
+        "This table reconciles exactly with fin_ar_invoice_with_details when grouped by CompanyCode + CustomerNumber + Currency",
+        "Must include all records (positive and negative balances) for proper reconciliation to detail table",
+        "Filtering to only positive or only negative balances will create discrepancies with the detail table",
+        "Net AR calculation requires including both debits (customer owes) and credits (customer has credit balance)"
+      ],
+      "example_query": "SELECT CompanyCode, CustomerNumber, CustomerName, Currency, TotalAmountUSD, NotDueAmount, Days1_30Amount, Days31_60Amount, Days61_90Amount, Over90DaysAmount FROM mcp.fin_ar_customer WHERE TotalAmountUSD > 0 ORDER BY TotalAmountUSD DESC",
+      "columns": {
+        "SnapshotYear": {
+          "description": "Year of the snapshot",
+          "data_type": "int",
+          "importance": "CRITICAL - Part of snapshot identifier",
+          "usage_note": "Use to identify which period's data you're analyzing"
+        },
+        "SnapshotMonth": {
+          "description": "Month of the snapshot (1-12)",
+          "data_type": "int",
+          "importance": "CRITICAL - Part of snapshot identifier",
+          "usage_note": "Use with SnapshotYear for period identification"
+        },
+        "SnapshotDate": {
+          "description": "Exact date of the snapshot",
+          "data_type": "date",
+          "importance": "CRITICAL - Point-in-time identifier",
+          "usage_note": "This is the as-of date for all balances and aging calculations in this record"
+        },
+        "CompanyCode": {
+          "description": "SAP company code",
+          "data_type": "nvarchar(4)",
+          "importance": "CRITICAL - Part of unique key (CompanyCode + CustomerNumber + Currency)",
+          "usage_note": "MUST include in GROUP BY for proper reconciliation. Different company codes represent different legal entities."
+        },
+        "CustomerNumber": {
+          "description": "SAP customer number (10 digits)",
+          "data_type": "nvarchar(10)",
+          "importance": "CRITICAL - Part of unique key (CompanyCode + CustomerNumber + Currency)",
+          "usage_note": "Base SAP customer number without division suffix"
+        },
+        "CustomerName": {
+          "description": "Customer legal business name",
+          "data_type": "nvarchar(35)",
+          "importance": "HIGH - Primary customer identifier for reporting"
+        },
+        "Currency": {
+          "description": "Transaction currency code",
+          "data_type": "nvarchar(5)",
+          "importance": "CRITICAL - Part of unique key (CompanyCode + CustomerNumber + Currency)",
+          "usage_note": "MUST include in GROUP BY. Same customer can have balances in multiple currencies across company codes."
+        },
+        "Country": {
+          "description": "Customer country code (ISO 3-character)",
+          "data_type": "nvarchar(3)",
+          "importance": "HIGH - Geographic analysis"
+        },
+        "TotalAmountInDocCurrency": {
+          "description": "Total AR balance in original document currency",
+          "data_type": "numeric(38,2)",
+          "importance": "CRITICAL - Balance in native currency before USD conversion",
+          "usage_note": "Can be positive (customer owes) or negative (customer has credits). Use for currency-specific analysis."
+        },
+        "TotalAmountUSD": {
+          "description": "Total AR balance converted to USD",
+          "data_type": "decimal(38,2)",
+          "importance": "CRITICAL - Primary measure for reporting in USD",
+          "usage_note": "Can be positive (customer owes) or negative (customer has credits). Include all records for accurate net AR position."
+        },
+        "NotDueAmount": {
+          "description": "Current/not yet due AR balance in document currency",
+          "data_type": "numeric(38,2)",
+          "importance": "CRITICAL - AR not yet past due date",
+          "usage_note": "Invoices where due date >= snapshot date"
+        },
+        "Days1_30Amount": {
+          "description": "AR balance 1-30 days past due in document currency",
+          "data_type": "numeric(38,2)",
+          "importance": "CRITICAL - First aging bucket",
+          "usage_note": "Invoices 1-30 days past their due date as of snapshot date"
+        },
+        "Days31_60Amount": {
+          "description": "AR balance 31-60 days past due in document currency",
+          "data_type": "numeric(38,2)",
+          "importance": "CRITICAL - Second aging bucket",
+          "usage_note": "Invoices 31-60 days past their due date as of snapshot date"
+        },
+        "Days61_90Amount": {
+          "description": "AR balance 61-90 days past due in document currency",
+          "data_type": "numeric(38,2)",
+          "importance": "CRITICAL - Third aging bucket",
+          "usage_note": "Invoices 61-90 days past their due date as of snapshot date"
+        },
+        "Over90DaysAmount": {
+          "description": "AR balance over 90 days past due in document currency",
+          "data_type": "numeric(38,2)",
+          "importance": "CRITICAL - Severely aged receivables",
+          "usage_note": "Invoices more than 90 days past their due date as of snapshot date"
+        },
+        "InvoiceCount": {
+          "description": "Count of open AR documents for this customer/currency combination",
+          "data_type": "int",
+          "importance": "HIGH - Number of outstanding invoices"
+        },
+        "MaxDaysOutstanding": {
+          "description": "Maximum days outstanding across all open invoices for this customer/currency",
+          "data_type": "int",
+          "importance": "HIGH - Oldest invoice age",
+          "usage_note": "Useful for identifying customers with very old AR"
+        },
+        "LastPostingDate": {
+          "description": "Most recent posting date for this customer/currency combination",
+          "data_type": "date",
+          "importance": "MEDIUM - Indicates last AR activity"
+        },
+        "LoadTimestamp": {
+          "description": "Timestamp when record was loaded into database",
+          "data_type": "datetime2",
+          "importance": "LOW - ETL metadata"
+        }
+      },
+      "business_rules": [
+        "CRITICAL: Unique grain is CompanyCode + CustomerNumber + Currency - must group by all three for accurate aggregation",
+        "All aging amounts (NotDueAmount, Days1_30Amount, etc.) are in document currency, NOT USD",
+        "TotalAmountUSD represents the sum of all aging buckets converted to USD",
+        "Balances can be positive (customer owes) or negative (customer has credits)",
+        "Net AR calculation MUST include all records - do not filter to only positive or only negative balances",
+        "Monthly snapshot - use SnapshotDate to identify point-in-time",
+        "Aging is calculated from due date as of snapshot date, not invoice date",
+        "This view reconciles to fin_ar_invoice_with_details when properly grouped by CompanyCode + CustomerNumber + Currency"
+      ],
+      "semantic_examples": {
+        "net_ar_by_company_code": {
+          "question": "What is our net AR by company code?",
+          "query": "SELECT CompanyCode, SUM(TotalAmountUSD) as NetARBalanceUSD, COUNT(*) as RecordCount, SUM(InvoiceCount) as TotalInvoices FROM mcp.fin_ar_customer GROUP BY CompanyCode ORDER BY NetARBalanceUSD DESC",
+          "explanation": "Aggregate by company code - includes both positive and negative balances for true net position"
+        },
+        "total_ar_all_companies": {
+          "question": "What is our total AR across all company codes?",
+          "query": "SELECT SUM(TotalAmountUSD) as Total_Net_AR, SUM(CASE WHEN TotalAmountUSD > 0 THEN TotalAmountUSD ELSE 0 END) as Gross_Positive, SUM(CASE WHEN TotalAmountUSD < 0 THEN TotalAmountUSD ELSE 0 END) as Gross_Negative, COUNT(*) as Total_Records FROM mcp.fin_ar_customer",
+          "explanation": "Shows both net position and breakdown of positive vs negative balances"
+        },
+        "top_customers_by_balance": {
+          "question": "Who are our top customers by AR balance?",
+          "query": "SELECT TOP 20 CompanyCode, CustomerNumber, CustomerName, Currency, TotalAmountUSD, InvoiceCount, MaxDaysOutstanding FROM mcp.fin_ar_customer WHERE TotalAmountUSD > 0 ORDER BY TotalAmountUSD DESC",
+          "explanation": "Identify largest AR exposures"
+        },
+        "customer_multi_currency": {
+          "question": "Show customers with balances in multiple currencies",
+          "query": "SELECT CustomerNumber, CustomerName, COUNT(DISTINCT Currency) as CurrencyCount, COUNT(DISTINCT CompanyCode) as CompanyCodeCount FROM mcp.fin_ar_customer GROUP BY CustomerNumber, CustomerName HAVING COUNT(DISTINCT Currency) > 1 ORDER BY CurrencyCount DESC",
+          "explanation": "Identifies customers with multi-currency AR positions"
+        },
+        "aging_analysis": {
+          "question": "What is the aging distribution of our AR?",
+          "query": "SELECT SUM(NotDueAmount) as Current, SUM(Days1_30Amount) as Days_1_30, SUM(Days31_60Amount) as Days_31_60, SUM(Days61_90Amount) as Days_61_90, SUM(Over90DaysAmount) as Over_90 FROM mcp.fin_ar_customer",
+          "explanation": "Sum aging buckets across all customers - amounts are in document currency"
+        }
+      },
+      "common_queries": [
+        "Net AR by company code",
+        "Total AR position (positive and negative)",
+        "Top customers by balance",
+        "Aging bucket analysis",
+        "Multi-currency customer analysis",
+        "Customer AR snapshots over time"
+      ],
+      "related_datasets": [
+        "fin_ar_invoice_with_details - Transaction-level detail that reconciles to this summary"
+      ]
+    },
+    "mcp_fin_ar_invoice_with_details": {
+      "source_type": "database",
+      "database_schema": "mcp",
+      "database_table": "fin_ar_invoice_with_details",
+      "query_tool": "execute_database_query",
+      "table_reference": "mcp.fin_ar_invoice_with_details",
+      "category": "Accounts_Receivable",
+      "description": "Monthly snapshot of detailed invoice and line item data from SAP showing individual AR transactions. Provides transaction-level detail for all open AR documents across all company codes. Reconciles to fin_ar_customer when aggregated by CompanyCode + CustomerNumber + Currency.",
+      "source_system": "SAP ECC via GetPaid (ABAP program extract)",
+      "update_frequency": "Monthly snapshot",
+      "data_coverage": "All open AR line items across all company codes",
+      "grain": "One record per invoice line item",
+      "snapshot_info": {
+        "snapshot_fields": [
+          "SnapshotYear",
+          "SnapshotMonth",
+          "SnapshotDate"
+        ],
+        "usage_note": "Always consider snapshot date when analyzing aging and outstanding amounts. This is point-in-time data. All aging calculations are as of the SnapshotDate."
+      },
+      "reconciliation_notes": [
+        "CRITICAL: Must aggregate by CompanyCode + CustomerNumber + Currency to reconcile with fin_ar_customer",
+        "When properly grouped by CompanyCode + CustomerNumber + Currency, SUM(AmountUSD) matches fin_ar_customer.TotalAmountUSD exactly",
+        "Some documents have multiple line items - be careful when summing amounts to avoid double-counting",
+        "Must include both positive and negative amounts for proper reconciliation"
+      ],
+      "example_query": "SELECT DocumentNumber, CustomerNumber, CustomerName, DocumentDate, PostingDate, AmountUSD, AgingBucket, DaysOutstanding FROM mcp.fin_ar_invoice_with_details WHERE AmountUSD > 0 ORDER BY DaysOutstanding DESC",
+      "columns": {
+        "SnapshotYear": {
+          "description": "Year of the snapshot",
+          "data_type": "int",
+          "importance": "CRITICAL - Part of snapshot identifier"
+        },
+        "SnapshotMonth": {
+          "description": "Month of the snapshot (1-12)",
+          "data_type": "int",
+          "importance": "CRITICAL - Part of snapshot identifier"
+        },
+        "SnapshotDate": {
+          "description": "Exact date of the snapshot",
+          "data_type": "date",
+          "importance": "CRITICAL - Point-in-time identifier for all balances and aging calculations"
+        },
+        "CompanyCode": {
+          "description": "SAP company code",
+          "data_type": "nvarchar(4)",
+          "importance": "CRITICAL - Part of reconciliation key (CompanyCode + CustomerNumber + Currency)",
+          "usage_note": "MUST include in GROUP BY when reconciling to fin_ar_customer"
+        },
+        "DocumentNumber": {
+          "description": "SAP accounting document number (unique identifier for the document)",
+          "data_type": "nvarchar(10)",
+          "importance": "CRITICAL - Primary key for AR document",
+          "usage_note": "Multiple line items can exist per document number"
+        },
+        "CustomerNumber": {
+          "description": "SAP customer number",
+          "data_type": "nvarchar(10)",
+          "importance": "CRITICAL - Part of reconciliation key, foreign key to fin_ar_customer"
+        },
+        "CustomerName": {
+          "description": "Customer name (denormalized)",
+          "data_type": "nvarchar(35)",
+          "importance": "HIGH - Display field"
+        },
+        "Currency": {
+          "description": "Original transaction currency code",
+          "data_type": "nvarchar(5)",
+          "importance": "CRITICAL - Part of reconciliation key (CompanyCode + CustomerNumber + Currency)",
+          "usage_note": "MUST include in GROUP BY when reconciling to fin_ar_customer"
+        },
+        "Country": {
+          "description": "Customer country code",
+          "data_type": "nvarchar(3)",
+          "importance": "HIGH - Geographic classification"
+        },
+        "FiscalYear": {
+          "description": "SAP fiscal year of the document",
+          "data_type": "nvarchar(4)",
+          "importance": "HIGH - Period-based reporting"
+        },
+        "DocumentType": {
+          "description": "SAP document type code",
+          "data_type": "nvarchar(2)",
+          "importance": "HIGH - Distinguishes transaction types",
+          "sample_values": [
+            "DR",
+            "DG",
+            "RV",
+            "DZ"
+          ],
+          "usage_note": "Common types: DR=Invoice, DG=Credit Memo, RV=Billing Doc, DZ=Payment"
+        },
+        "DocumentDate": {
+          "description": "Document creation date in YYYYMMDD format",
+          "data_type": "nvarchar(8)",
+          "importance": "CRITICAL - Invoice/document date",
+          "usage_note": "Format is YYYYMMDD string (e.g., '20251101'). Convert to date: CONVERT(date, DocumentDate)"
+        },
+        "PostingDate": {
+          "description": "General ledger posting date",
+          "data_type": "date",
+          "importance": "HIGH - Financial period assignment"
+        },
+        "BaselineDate": {
+          "description": "Baseline date for payment terms calculation",
+          "data_type": "date",
+          "importance": "CRITICAL - Starting point for due date calculation",
+          "usage_note": "Due Date = BaselineDate + PaymentTermsDays"
+        },
+        "PaymentTermsDays": {
+          "description": "Net payment terms in days",
+          "data_type": "numeric(3,0)",
+          "importance": "CRITICAL - Days until payment due",
+          "usage_note": "Add to BaselineDate to calculate due date"
+        },
+        "DebitCreditIndicator": {
+          "description": "Indicates if amount is debit (S) or credit (H)",
+          "data_type": "nvarchar(1)",
+          "importance": "CRITICAL - Determines if customer owes (S) or has credit (H)",
+          "sample_values": [
+            "S",
+            "H"
+          ],
+          "usage_note": "S=Debit (customer owes), H=Credit (customer has credit/payment applied)"
+        },
+        "AmountInDocCurrency": {
+          "description": "Transaction amount in original currency",
+          "data_type": "numeric(13,2)",
+          "importance": "HIGH - Amount before USD conversion",
+          "usage_note": "Can be positive or negative"
+        },
+        "AmountUSD": {
+          "description": "Transaction amount converted to USD",
+          "data_type": "decimal(18,2)",
+          "importance": "CRITICAL - Primary amount field for USD reporting",
+          "usage_note": "Can be positive or negative. When aggregated by CompanyCode + CustomerNumber + Currency, sum equals fin_ar_customer.TotalAmountUSD"
+        },
+        "DaysOutstanding": {
+          "description": "Number of days outstanding as of snapshot date",
+          "data_type": "int",
+          "importance": "CRITICAL - Age of receivable calculated from baseline/due date",
+          "usage_note": "Calculated as of SnapshotDate"
+        },
+        "AgingBucket": {
+          "description": "Pre-calculated aging category as of snapshot date",
+          "data_type": "varchar(12)",
+          "importance": "CRITICAL - Aging classification",
+          "sample_values": [
+            "Current",
+            "1-30 Days",
+            "31-60 Days",
+            "61-90 Days",
+            "Over 90 Days"
+          ],
+          "usage_note": "Pre-calculated based on due date comparison to SnapshotDate"
+        },
+        "ItemText": {
+          "description": "Line item text/description",
+          "data_type": "nvarchar(50)",
+          "importance": "MEDIUM - Additional reference information"
+        },
+        "ReferenceDocNumber": {
+          "description": "Reference document number (PO, invoice reference, etc.)",
+          "data_type": "nvarchar(16)",
+          "importance": "HIGH - External reference for reconciliation",
+          "usage_note": "May contain customer PO numbers or other references"
+        },
+        "LoadTimestamp": {
+          "description": "Timestamp when record was loaded",
+          "data_type": "datetime2",
+          "importance": "LOW - ETL metadata"
+        }
+      },
+      "business_rules": [
+        "CRITICAL: To reconcile with fin_ar_customer, GROUP BY CompanyCode, CustomerNumber, Currency",
+        "Monthly snapshot - all amounts and aging are as of SnapshotDate",
+        "Multiple line items possible per document - use COUNT(DISTINCT DocumentNumber) for document counts",
+        "DebitCreditIndicator: S=Debit (customer owes), H=Credit (customer has credit balance or payment)",
+        "DocumentDate format is YYYYMMDD string - convert for date operations: CONVERT(date, DocumentDate)",
+        "Due Date = BaselineDate + PaymentTermsDays",
+        "AmountUSD is pre-converted using SAP exchange rates as of snapshot date",
+        "AgingBucket is pre-calculated based on due date vs snapshot date",
+        "When properly aggregated by CompanyCode + CustomerNumber + Currency, SUM(AmountUSD) reconciles exactly to fin_ar_customer.TotalAmountUSD",
+        "Include both positive and negative amounts for proper reconciliation"
+      ],
+      "semantic_examples": {
+        "reconcile_to_customer_summary": {
+          "question": "Reconcile invoice details to customer summary",
+          "query": "SELECT CompanyCode, CustomerNumber, Currency, SUM(AmountUSD) AS TotalAmountUSD, COUNT(DISTINCT DocumentNumber) AS InvoiceCount, COUNT(*) as LineItemCount FROM mcp.fin_ar_invoice_with_details GROUP BY CompanyCode, CustomerNumber, Currency ORDER BY TotalAmountUSD DESC",
+          "explanation": "This aggregation matches fin_ar_customer exactly when compared by CompanyCode + CustomerNumber + Currency"
+        },
+        "total_ar_verification": {
+          "question": "Verify total AR matches customer summary",
+          "query": "SELECT SUM(AmountUSD) as Total_AR_From_Details, COUNT(*) as LineItems, COUNT(DISTINCT DocumentNumber) as UniqueDocuments, COUNT(DISTINCT CONCAT(CompanyCode, CustomerNumber, Currency)) as UniqueCustomerCurrencyCombos FROM mcp.fin_ar_invoice_with_details",
+          "explanation": "Total should match SUM(TotalAmountUSD) from fin_ar_customer"
+        },
+        "open_invoices_by_customer": {
+          "question": "Show all open invoices for a specific customer",
+          "query": "SELECT DocumentNumber, DocumentType, CONVERT(date, DocumentDate) as DocDate, BaselineDate, PaymentTermsDays, DATEADD(day, PaymentTermsDays, BaselineDate) as DueDate, AmountInDocCurrency, Currency, AmountUSD, AgingBucket, DaysOutstanding FROM mcp.fin_ar_invoice_with_details WHERE CustomerNumber = '1234567890' AND CompanyCode = '0130' AND DebitCreditIndicator = 'S' ORDER BY DaysOutstanding DESC",
+          "explanation": "Detail for specific customer showing all open debit items with calculated due dates"
+        },
+        "aging_detail_by_bucket": {
+          "question": "Break down AR by aging bucket with document counts",
+          "query": "SELECT AgingBucket, COUNT(*) as LineItem_Count, COUNT(DISTINCT DocumentNumber) as Document_Count, SUM(AmountUSD) as Total_Amount FROM mcp.fin_ar_invoice_with_details WHERE DebitCreditIndicator = 'S' GROUP BY AgingBucket ORDER BY CASE AgingBucket WHEN 'Current' THEN 1 WHEN '1-30 Days' THEN 2 WHEN '31-60 Days' THEN 3 WHEN '61-90 Days' THEN 4 WHEN 'Over 90 Days' THEN 5 END",
+          "explanation": "Standard aging report distinguishing between line items and unique documents"
+        },
+        "credits_analysis": {
+          "question": "Show all unapplied credit memos",
+          "query": "SELECT DocumentNumber, CustomerNumber, CustomerName, CompanyCode, CONVERT(date, DocumentDate) as CreditDate, AmountUSD, ItemText FROM mcp.fin_ar_invoice_with_details WHERE DebitCreditIndicator = 'H' ORDER BY CustomerNumber, DocumentDate",
+          "explanation": "Find credits available for application using H indicator"
+        }
+      },
+      "common_queries": [
+        "Reconciliation to customer summary (by CompanyCode + CustomerNumber + Currency)",
+        "Open invoice listings",
+        "Past due detail by customer",
+        "Aging bucket breakdowns",
+        "Document-level AR detail",
+        "Credit memo analysis (DebitCreditIndicator = 'H')",
+        "Due date calculations",
+        "Multi-line item document analysis"
+      ],
+      "related_datasets": [
+        "fin_ar_customer - Customer summary that reconciles to this detail when properly grouped"
+      ]
+    }
+  },
+  "categories": {
+    "Financial_Accounting": {
+      "description": "Financial accounting data including P&L, balance sheet, and financial statements"
+    },
+    "Profitability_Analysis": {
+      "description": "CO-PA profitability analysis data with detailed dimensional breakdowns"
+    },
+    "Cost_Accounting": {
+      "description": "Cost accounting data including cost of sales and cost analysis"
+    },
+    "Accounts_Receivable": {
+      "description": "Accounts receivable data including aging reports and customer balances"
+    },
+    "Master_Data": {
+      "description": "Master data hierarchies and organizational structures from SAP"
+    },
+    "Inventory_Management": {
+      "description": "Inventory positions, movements, and valuations"
+    },
+    "Production_Manufacturing": {
+      "description": "Production labor tracking, manufacturing hours, and shop floor data"
+    }
+  },
+  "cross_dataset_queries": {
+    "monthly_financial_summary": {
+      "description": "Combine P&L, COPA, and Cost of Sales for comprehensive monthly view",
+      "note": "Query each dataset separately with matching IM_YEAR and IM_MONTH filters, then combine results"
+    },
+    "customer_profitability": {
+      "description": "Join customer hierarchy with profitability data",
+      "note": "Query customer_hierarchy and copa_consolidated separately, then join on customer ID"
+    },
+    "production_labor_costing": {
+      "description": "Analyze production labor costs by linking production hours with cost of sales data",
+      "note": "Query ukg_production_hours for labor hours by production order, then link to cost of sales data. Remember to convert allocatedSeconds to hours (divide by 3600)"
+    }
+  }
+}

@@ -1,0 +1,275 @@
+{
+  "version": "2.0",
+  "last_updated": "2025-11-04",
+  "README": {
+    "overview": "This catalog describes all available Human Resources (HR) data sources and how to query them.",
+    "golden_rule": "ALWAYS call get_data_catalog() FIRST before attempting any query.",
+    "tool_selection_rule": "source_type='file' → use execute_polars_sql() with 'self'. source_type='database' → use execute_database_query() with schema.table.",
+    "common_error": "Using wrong tool or wrong table reference causes 100% of query failures. Always check source_type."
+  },
+  "query_decision_tree": {
+    "step_1": "Call get_data_catalog() first",
+    "step_2": "Find dataset that matches the question",
+    "step_3": "Check 'query_tool' field in dataset",
+    "step_4": "Use 'table_reference' in your query",
+    "step_5": "Adapt 'example_query' to answer the question"
+  },
+  "anti_patterns": {
+    "NEVER_mix_self_and_schema": {
+      "wrong": "SELECT * FROM self.employees OR SELECT * FROM mcp.self",
+      "right_file": "SELECT * FROM self (for CSV/Parquet files)",
+      "right_db": "SELECT * FROM mcp.hr_adp_employee_daily_snapshot (for database tables)"
+    },
+    "NEVER_forget_Position_Status_filter": {
+      "wrong": "SELECT COUNT(*) FROM mcp.hr_adp_employee_daily_snapshot",
+      "right": "SELECT COUNT(DISTINCT Associate_ID) FROM mcp.hr_adp_employee_daily_snapshot WHERE Position_Status = 'Active'",
+      "reason": "Without Position_Status filter, you get duplicate rows for employees who changed positions on same date"
+    },
+    "NEVER_use_filename_as_table": {
+      "wrong": "SELECT * FROM accounts_to_be_deleted.csv",
+      "right": "SELECT * FROM self (Polars SQL always uses 'self' as table name)"
+    },
+    "NEVER_use_self_for_database": {
+      "wrong": "SELECT * FROM self (in execute_database_query)",
+      "right": "SELECT * FROM mcp.hr_adp_employee_daily_snapshot (use schema.table for databases)"
+    }
+  },
+  "datasets": {
+    "mcp_hr_adp_employee_daily_snapshot": {
+      "source_type": "database",
+      "database_schema": "mcp",
+      "database_table": "hr_adp_employee_daily_snapshot",
+      "query_tool": "execute_database_query",
+      "table_reference": "mcp.hr_adp_employee_daily_snapshot",
+      "category": "HR_Analytics",
+      "description": "Denormalized daily snapshot of HR system data from ADP. Contains all employee records with daily snapshots over time.",
+      "source_system": "ADP HR System",
+      "update_frequency": "Daily snapshot",
+      "example_query": "SELECT COUNT(DISTINCT Associate_ID) as active_employees FROM mcp.hr_adp_employee_daily_snapshot WHERE Position_Status = 'Active' AND SnapshotDate = (SELECT MAX(SnapshotDate) FROM mcp.hr_adp_employee_daily_snapshot)",
+      "columns": {
+        "Associate_ID": {
+          "description": "Unique employee identifier in ADP system. This ID remains constant even if employee is rehired.",
+          "data_type": "string",
+          "importance": "CRITICAL - Primary employee identifier",
+          "usage_note": "May be null for older records"
+        },
+        "Position_Status": {
+          "description": "Current position status of the employee. Use to identify active vs terminated employees.",
+          "importance": "CRITICAL - ALWAYS filter on this to avoid duplicate rows",
+          "possible_values": [
+            "Active",
+            "Terminated"
+          ],
+          "filtering_guidance": "ALWAYS filter Position_Status = 'Active' when querying for current employees. Without this filter, you'll get multiple rows per employee on same date due to position changes.",
+          "common_filters": [
+            "WHERE Position_Status = 'Active'",
+            "WHERE Position_Status = 'Terminated'"
+          ]
+        },
+        "Hire_Date": {
+          "description": "Original hire date for the employee. This date remains constant across all records including after rehires.",
+          "data_type": "date",
+          "importance": "Important for tenure calculations"
+        },
+        "Rehire_Date": {
+          "description": "Date of rehire if employee was rehired. Only populated on the Active row when employee returns to the company.",
+          "data_type": "date",
+          "importance": "CRITICAL for identifying rehired employees"
+        }
+      },
+      "business_rules": [
+        "Daily snapshot data - same employee appears on multiple dates",
+        "Employee can have MULTIPLE rows for SAME date due to status changes",
+        "When multiple rows exist for same employee on same date, ONLY ONE row will have Position_Status = 'Active'",
+        "ALWAYS filter Position_Status = 'Active' to avoid counting duplicates",
+        "Associate_ID remains the same if an employee is rehired"
+      ],
+      "semantic_examples": {
+        "current_headcount": {
+          "question": "How many active employees do we have?",
+          "query": "SELECT COUNT(DISTINCT Associate_ID) as headcount FROM mcp.hr_adp_employee_daily_snapshot WHERE Position_Status = 'Active' AND SnapshotDate = (SELECT MAX(SnapshotDate) FROM mcp.hr_adp_employee_daily_snapshot)",
+          "explanation": "Get latest snapshot, filter Active status, count unique employees"
+        },
+        "terminations_last_90_days": {
+          "question": "How many people were terminated in the last 90 days?",
+          "query": "SELECT COUNT(DISTINCT Associate_ID) as terminated_count FROM mcp.hr_adp_employee_daily_snapshot WHERE Position_Status = 'Terminated' AND SnapshotDate = (SELECT MAX(SnapshotDate) FROM mcp.hr_adp_employee_daily_snapshot) AND Termination_Date >= DATEADD(day, -90, GETDATE())",
+          "explanation": "Filter for recent terminations from latest snapshot"
+        },
+        "rehired_employees": {
+          "question": "Which employees were rehired?",
+          "query": "SELECT Associate_ID, Hire_Date, Rehire_Date FROM mcp.hr_adp_employee_daily_snapshot WHERE Position_Status = 'Active' AND Rehire_Date IS NOT NULL AND Rehire_Date != Hire_Date AND SnapshotDate = (SELECT MAX(SnapshotDate) FROM mcp.hr_adp_employee_daily_snapshot)",
+          "explanation": "Find active employees where rehire date differs from original hire date"
+        }
+      },
+      "common_queries": [
+        "Current active employee count (latest date, Position_Status = 'Active')",
+        "Historical headcount trends over time",
+        "Attrition analysis by time period",
+        "Rehired employees"
+      ],
+      "related_datasets": [
+        "ukg_productivity_hours",
+        "identity_master",
+        "accounts_to_be_deleted"
+      ]
+    },
+    "mcp_hr_ukg_productivity_hours": {
+      "source_type": "database",
+      "database_schema": "mcp",
+      "database_table": "hr_ukg_productivity_hours",
+      "query_tool": "execute_database_query",
+      "table_reference": "mcp.hr_ukg_productivity_hours",
+      "category": "HR_Analytics",
+      "description": "Daily employee productivity hours data from UKG system. Contains breakdown of hours worked by type (regular, overtime variations, holiday, etc.) for each employee by day and cost center.",
+      "source_system": "UKG (Ultimate Kronos Group) Time & Attendance System",
+      "update_frequency": "Daily",
+      "example_query": "SELECT [Employee ID], First_Name, Last_Name, SUM(Reg) as total_regular, SUM(OT) as total_overtime FROM mcp.hr_ukg_productivity_hours WHERE UKG_Entry_Date >= DATEADD(day, -7, GETDATE()) GROUP BY [Employee ID], First_Name, Last_Name",
+      "columns": {
+        "Employee ID": {
+          "description": "UKG employee identifier. Use to join with employee master data via Associate_ID.",
+          "data_type": "string",
+          "importance": "CRITICAL - Primary key for joining to employee data",
+          "usage_note": "Corresponds to UKG_Employee_ID. Join to adp_employee_daily_snapshot.Associate_ID for employee details"
+        },
+        "First_Name": {
+          "description": "Employee first name from ADP system",
+          "data_type": "string",
+          "importance": "Useful for reporting and identification"
+        },
+        "Last_Name": {
+          "description": "Employee last name from ADP system",
+          "data_type": "string",
+          "importance": "Useful for reporting and identification"
+        },
+        "Cost Center": {
+          "description": "Cost center code where employee worked. Employee can work in multiple cost centers on different days.",
+          "data_type": "string",
+          "importance": "CRITICAL - Use for cost allocation and departmental analysis",
+          "usage_note": "Same employee can appear multiple times per day with different cost centers"
+        },
+        "UKG_Entry_Date": {
+          "description": "Date of the work entry. This is a DAILY granularity field - one or more rows per employee per day.",
+          "data_type": "date",
+          "importance": "CRITICAL - Use for filtering by time period",
+          "filtering_guidance": "Filter by date range to analyze specific time periods. Data is at daily level, not weekly."
+        },
+        "Reg": {
+          "description": "Regular working hours (non-overtime) for the employee on the given date. Based on 'Regular' pay code.",
+          "data_type": "decimal/numeric",
+          "importance": "Important for productivity analysis",
+          "usage_note": "Sum for aggregations"
+        },
+        "OT": {
+          "description": "Overtime hours at 1.5x pay rate. Based on 'Overtime 1.5' pay code.",
+          "data_type": "decimal/numeric",
+          "importance": "Important for overtime cost analysis at premium rate",
+          "usage_note": "This is the standard overtime rate (time and a half)"
+        },
+        "OTS": {
+          "description": "Overtime hours at 1.0x pay rate (straight time overtime). Based on 'Overtime 1.0' pay code.",
+          "data_type": "decimal/numeric",
+          "importance": "Important for tracking straight-time overtime hours",
+          "usage_note": "Overtime paid at regular rate (no premium)"
+        },
+        "Doubletime": {
+          "description": "Overtime hours at 2.0x pay rate. Based on 'Doubletime' pay code.",
+          "data_type": "decimal/numeric",
+          "importance": "Important for premium overtime cost analysis",
+          "usage_note": "Highest overtime rate (double time)"
+        },
+        "Holiday Worked": {
+          "description": "Hours worked on holidays. Based on 'Holiday Worked' pay code.",
+          "data_type": "decimal/numeric",
+          "importance": "Important for holiday pay calculations",
+          "usage_note": "May have premium pay associated"
+        },
+        "Total": {
+          "description": "Total hours worked - calculated as Reg + OT + OTS + Doubletime + Holiday Worked",
+          "data_type": "decimal/numeric",
+          "importance": "Useful for total productivity metrics",
+          "usage_note": "Calculated field, sum of all hour types"
+        },
+        "Plant": {
+          "description": "Plant identifier derived from cost center code (characters 3-4 of cost center)",
+          "data_type": "string",
+          "importance": "Useful for plant-level reporting",
+          "usage_note": "Derived field from cost center code"
+        },
+        "Location_City": {
+          "description": "City where work was performed",
+          "data_type": "string",
+          "importance": "Useful for geographic analysis"
+        },
+        "Location_Type": {
+          "description": "Type of work location",
+          "data_type": "string",
+          "importance": "Useful for location classification"
+        },
+        "Country_Code": {
+          "description": "Country code where work was performed",
+          "data_type": "string",
+          "importance": "Important for international operations"
+        },
+        "Country_Description": {
+          "description": "Full country name",
+          "data_type": "string",
+          "importance": "Useful for reporting"
+        }
+      },
+      "business_rules": [
+        "Data is at DAILY granularity - one row per employee per cost center per day",
+        "Same employee can have multiple rows per day if working in different cost centers",
+        "UKG_Entry_Date represents the date of work performed",
+        "Total hours = Reg + OT + OTS + Doubletime + Holiday Worked",
+        "Multiple overtime types: OT (1.5x), OTS (1.0x), Doubletime (2.0x)",
+        "Join to adp_employee_daily_snapshot using [Employee ID] = Associate_ID",
+        "Only includes hourly employees (PAY_RATE_CODE = 'H')",
+        "Pay codes tracked: Regular, Overtime 1.5, Overtime 1.0, Doubletime, Holiday Worked"
+      ],
+      "semantic_examples": {
+        "daily_hours_by_employee": {
+          "question": "How many hours did each employee work yesterday?",
+          "query": "SELECT [Employee ID], First_Name, Last_Name, SUM(Total) as total_hours FROM mcp.hr_ukg_productivity_hours WHERE UKG_Entry_Date = CAST(GETDATE()-1 AS DATE) GROUP BY [Employee ID], First_Name, Last_Name",
+          "explanation": "Get yesterday's total hours by employee, grouping across cost centers"
+        },
+        "overtime_analysis": {
+          "question": "Which employees worked the most overtime last week?",
+          "query": "SELECT [Employee ID], First_Name, Last_Name, SUM(OT) as ot_15x, SUM(OTS) as ot_10x, SUM(Doubletime) as ot_20x, SUM(OT + OTS + Doubletime) as total_ot FROM mcp.hr_ukg_productivity_hours WHERE UKG_Entry_Date >= DATEADD(day, -7, GETDATE()) GROUP BY [Employee ID], First_Name, Last_Name ORDER BY total_ot DESC",
+          "explanation": "Sum all overtime types by employee for last 7 days"
+        },
+        "cost_center_hours": {
+          "question": "What are the total hours by cost center this month?",
+          "query": "SELECT [Cost Center], SUM(Total) as total_hours, SUM(Reg) as regular_hours, SUM(OT + OTS + Doubletime) as overtime_hours FROM mcp.hr_ukg_productivity_hours WHERE UKG_Entry_Date >= DATEADD(month, DATEDIFF(month, 0, GETDATE()), 0) GROUP BY [Cost Center] ORDER BY total_hours DESC",
+          "explanation": "Aggregate hours by cost center for current month"
+        },
+        "employee_hours_with_adp_details": {
+          "question": "Show me employee department and hours worked last week",
+          "query": "SELECT e.Associate_ID, e.Full_Name, e.Department, SUM(u.Reg) as regular, SUM(u.OT) as overtime FROM mcp.hr_ukg_productivity_hours u JOIN mcp.hr_adp_employee_daily_snapshot e ON u.[Employee ID] = e.Associate_ID WHERE u.UKG_Entry_Date >= DATEADD(day, -7, GETDATE()) AND e.Position_Status = 'Active' AND e.SnapshotDate = (SELECT MAX(SnapshotDate) FROM mcp.hr_adp_employee_daily_snapshot) GROUP BY e.Associate_ID, e.Full_Name, e.Department",
+          "explanation": "Join UKG hours with ADP employee data for department-level analysis"
+        },
+        "holiday_work_analysis": {
+          "question": "Who worked on holidays this quarter?",
+          "query": "SELECT [Employee ID], First_Name, Last_Name, UKG_Entry_Date, [Holiday Worked], [Cost Center] FROM mcp.hr_ukg_productivity_hours WHERE [Holiday Worked] > 0 AND UKG_Entry_Date >= DATEADD(quarter, DATEDIFF(quarter, 0, GETDATE()), 0) ORDER BY UKG_Entry_Date DESC",
+          "explanation": "Find employees with holiday hours in current quarter"
+        }
+      },
+      "common_queries": [
+        "Daily/weekly/monthly hours summary by employee",
+        "Overtime analysis by type (1.5x, 1.0x, 2.0x)",
+        "Cost center labor hours and allocation",
+        "Labor cost projections based on hours and pay rates",
+        "Holiday worked tracking",
+        "Plant/location productivity analysis",
+        "Employee utilization rates by cost center"
+      ],
+      "related_datasets": [
+        "adp_employee_daily_snapshot"
+      ]
+    }
+  },
+  "categories": {
+    "HR_Analytics": {
+      "description": "Files related to human resources data, employee information, and workforce analytics"
+    }
+  }
+}

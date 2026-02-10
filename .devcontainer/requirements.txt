@@ -1,0 +1,20 @@
+# Core MCP dependencies
+polars>=0.20.0
+pydantic>=2.0.0
+mcp>=0.9.0 #do we need this??
+
+# Azure dependencies (from your existing setup)
+azure-identity
+azure-keyvault-secrets
+
+# Data processing
+pandas
+pyarrow>=14.0.0
+pyodbc>=5.3.0
+
+# Development/debugging tools
+pytest
+ipython
+
+# Need this
+fastmcp

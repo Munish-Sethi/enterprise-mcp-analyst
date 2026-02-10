@@ -1,0 +1,23 @@
+{
+	"name": "GDEP-MCP-ANALYST",
+	"remoteUser": "root",
+	"dockerFile": "Dockerfile",
+	"context": "..",  
+	
+	"customizations": {
+        "vscode": {
+            "extensions": [
+                "ms-azuretools.vscode-docker",
+				"ms-python.python",
+				"ms-python.vscode-pylance",
+				"ms-python.debugpy",
+				"github.copilot",
+				"anthropic.claude-code"
+            ]
+        }
+    },
+	"runArgs": ["--env-file",".devcontainer/.env","--privileged"],
+	"postStartCommand": "/workspaces/GDEP-MCP-ANALYST/scripts/container/mountstorage.sh"
+}
+
+
